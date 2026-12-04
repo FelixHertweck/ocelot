@@ -4,23 +4,29 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.concurrent.ConcurrentHashMap;
 
+import de.felixhertweck.otproxy.config.Iec61850PointRuleConfig;
 import de.felixhertweck.otproxy.config.Iec61850ServicesConfig;
 import de.felixhertweck.otproxy.config.RulesConfig;
 import de.felixhertweck.otproxy.core.model.RuleResult;
 import de.felixhertweck.otproxy.core.model.WriteRequest;
 import de.felixhertweck.otproxy.core.pipeline.RequestPipeline;
 import de.felixhertweck.otproxy.core.rules.RuleEngine;
+import de.felixhertweck.otproxy.core.rules.ValueRangeRule;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.ConfirmedRequest;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.NameListQuery;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.NameListResponse;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.NamedObject;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.Pdu;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.Scope;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.Service;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.UpstreamHeader;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.UpstreamKind;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsCodec.Variable;
@@ -36,9 +42,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Responses from the IED are forwarded unchanged except for the two that would otherwise reveal
  * hidden Logical Nodes: GetNameList (hidden names are removed) and GetNamedVariableListAttributes
- * (a data set with hidden members is replaced by an error). These are recognised through a
- * per-session map invokeID to request info, filled by the downstream pump thread before the request
- * is forwarded and drained by the upstream pump thread.
+ * (a data set with hidden members is replaced by an error). Responses are correlated through a
+ * per-session map invokeID to request info that holds <em>every</em> forwarded confirmed request
+ * (filled by the downstream pump thread before the request is forwarded, drained by the upstream
+ * pump thread). A request whose invokeID is still outstanding is refused, a response must carry the
+ * service of its request, and a response without an outstanding request is dropped.
  *
  * <p>Instances returned by {@link #forSession(String)} hold that per-session state; the instance
  * created by the public constructors is only a template.
@@ -55,17 +63,26 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     private static final String SBOW = "SBOw";
     private static final String CANCEL = "Cancel";
     private static final String SBO = "SBO";
+    private static final String DAT_SET = "DatSet";
 
-    /** Upper bound on requests awaiting a response that needs filtering. */
-    private static final int MAX_PENDING = 1024;
+    /** Upper bound on forwarded requests awaiting a response (all services). */
+    static final int MAX_PENDING = 1024;
 
-    private enum PendingKind {
+    /** How the response to a forwarded request must be treated. */
+    private enum Filter {
+        NONE,
         NAME_LIST,
         DATA_SET_ATTRIBUTES
     }
 
-    /** What the upstream pump needs to know to filter the response to one request. */
-    private record Pending(PendingKind kind, byte[] request, String domainId, long objectClass) {}
+    /**
+     * One forwarded request awaiting its response.
+     *
+     * @param service the request's service; the response must carry the same one
+     * @param request the request bytes for filtered GetNameList (continuations), else null
+     */
+    private record Pending(
+            Service service, Filter filter, byte[] request, String domainId, long objectClass) {}
 
     /** Outcome of checking a request: forward it, or deny it with one DataAccessError per item. */
     private record Verdict(String reason, long[] itemCodes) {
@@ -96,6 +113,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     private final RequestPipeline pipeline;
     private final MmsReadPolicy readPolicy;
     private final Iec61850ServicesConfig services;
+    private final Map<String, String> ruleKeys;
     private final String sourceIp;
     private final Map<Long, Pending> pending = new ConcurrentHashMap<>();
 
@@ -115,6 +133,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                 rules != null && rules.getIec61850Services() != null
                         ? rules.getIec61850Services()
                         : new Iec61850ServicesConfig(),
+                ruleKeyIndex(rules),
                 "unknown");
     }
 
@@ -122,16 +141,52 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             RequestPipeline pipeline,
             MmsReadPolicy readPolicy,
             Iec61850ServicesConfig services,
+            Map<String, String> ruleKeys,
             String sourceIp) {
         this.pipeline = pipeline;
         this.readPolicy = readPolicy;
         this.services = services;
+        this.ruleKeys = ruleKeys;
         this.sourceIp = sourceIp;
     }
 
     @Override
     public MmsPduInterceptor forSession(String peerAddress) {
-        return new MmsRequestInspector(pipeline, readPolicy, services, peerAddress);
+        return new MmsRequestInspector(pipeline, readPolicy, services, ruleKeys, peerAddress);
+    }
+
+    /**
+     * Lower-case object reference to its configured spelling. MMS names are matched
+     * case-insensitively elsewhere, so the rule key must be too: otherwise {@code
+     * relayiedprot/xcbr1$CO$pos$Oper} would miss the rule of {@code RelayIEDPROT/XCBR1.Pos} and
+     * fall to the default action. On references that differ only in case the first one wins (as in
+     * the rule engine's own index).
+     */
+    private static Map<String, String> ruleKeyIndex(RulesConfig rules) {
+        Map<String, String> index = new HashMap<>();
+        if (rules == null || rules.getObjects() == null) {
+            return Map.of();
+        }
+        for (Iec61850PointRuleConfig object : rules.getObjects()) {
+            String ref = object.getReference();
+            if (ref == null) {
+                continue;
+            }
+            String previous = index.putIfAbsent(ref.toLowerCase(Locale.ROOT), ref);
+            if (previous != null && !previous.equals(ref)) {
+                log.warn(
+                        "IEC 61850 rule {} differs from {} only in case; {} is used for both",
+                        ref,
+                        previous,
+                        previous);
+            }
+        }
+        return Map.copyOf(index);
+    }
+
+    /** The configured spelling of a rule key, or the key itself if no rule matches. */
+    private String ruleKey(String key) {
+        return ruleKeys.getOrDefault(key.toLowerCase(Locale.ROOT), key);
     }
 
     // =====================================================================
@@ -145,8 +200,8 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         if (decoded instanceof MmsCodec.ConcludeRequest) {
             toUpstream.send(pdu);
         } else if (decoded instanceof ConfirmedRequest request) {
-            // Reusing an invokeID whose response is still awaited would let that response bypass
-            // filtering (it is correlated by invokeID), so such a request is refused outright.
+            // Every forwarded request stays registered until its response; reusing such an
+            // invokeID would make two responses compete for one entry, so it is refused outright.
             if (pending.containsKey(request.invokeId())) {
                 toDownstream.send(
                         deny(request.invokeId(), "invokeID reused while request outstanding"));
@@ -160,6 +215,9 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                         MmsCodec.serviceErrorDenied(
                                 u.confirmedRequestInvokeId().getAsLong(),
                                 "request not supported by proxy"));
+            } else if (u.invalidInvokeId()) {
+                log.warn("[BLOCKED] ip={} request rejected: {}", sourceIp, u.reason());
+                toDownstream.send(MmsCodec.rejectInvalidInvokeId());
             } else {
                 log.warn("[BLOCKED] ip={} undecodable PDU dropped: {}", sourceIp, u.reason());
             }
@@ -176,7 +234,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             throws IOException {
         long id = request.invokeId();
         switch (request.service()) {
-            case IDENTIFY, STATUS -> toUpstream.send(pdu);
+            case IDENTIFY, STATUS -> forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
             case WRITE ->
                     respond(checkWrite(request), request, true, pdu, toUpstream, toDownstream);
             case READ -> respond(checkRead(request), request, false, pdu, toUpstream, toDownstream);
@@ -193,31 +251,21 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                             name.itemId());
                     toDownstream.send(MmsCodec.serviceErrorNonExistent(id, "object non-existent"));
                 } else {
-                    toUpstream.send(pdu);
+                    forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
                 }
             }
             case GET_NAMED_VARIABLE_LIST_ATTRIBUTES ->
                     dataSetAttributes(request, pdu, toUpstream, toDownstream);
-            case DEFINE_NAMED_VARIABLE_LIST -> {
-                String denial = checkDefine(request);
-                if (denial == null) {
-                    toUpstream.send(pdu);
-                } else {
-                    toDownstream.send(deny(id, denial));
-                }
-            }
-            case DELETE_NAMED_VARIABLE_LIST -> {
-                if (services.isAllowDynamicDatasets()) {
-                    log.info("[ALLOWED] ip={} DeleteNamedVariableList", sourceIp);
-                    toUpstream.send(pdu);
-                } else {
-                    toDownstream.send(deny(id, "DeleteNamedVariableList not permitted"));
-                }
-            }
+            case DEFINE_NAMED_VARIABLE_LIST ->
+                    forwardUnlessDenied(
+                            checkDefine(request), request, pdu, toUpstream, toDownstream);
+            case DELETE_NAMED_VARIABLE_LIST ->
+                    forwardUnlessDenied(
+                            checkDelete(request), request, pdu, toUpstream, toDownstream);
             case FILE_OPEN, FILE_READ, FILE_CLOSE, FILE_DIRECTORY -> {
                 if (services.isAllowFiles()) {
                     log.info("[ALLOWED] ip={} {}", sourceIp, request.service());
-                    toUpstream.send(pdu);
+                    forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
                 } else {
                     toDownstream.send(deny(id, "file services not permitted"));
                 }
@@ -225,6 +273,47 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             case FILE_DELETE, UNKNOWN ->
                     toDownstream.send(deny(id, "service " + request.service() + " not permitted"));
         }
+    }
+
+    private void forwardUnlessDenied(
+            String denial,
+            ConfirmedRequest request,
+            byte[] pdu,
+            MmsPduSink toUpstream,
+            MmsPduSink toDownstream)
+            throws IOException {
+        if (denial == null) {
+            forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
+        } else {
+            toDownstream.send(deny(request.invokeId(), denial));
+        }
+    }
+
+    /**
+     * Registers the request as outstanding and sends it to the IED; denies it instead if {@link
+     * #MAX_PENDING} requests are already outstanding.
+     */
+    private void forward(
+            ConfirmedRequest request,
+            Filter filter,
+            byte[] pdu,
+            MmsPduSink toUpstream,
+            MmsPduSink toDownstream)
+            throws IOException {
+        NameListQuery q = request.nameList();
+        Pending entry =
+                new Pending(
+                        request.service(),
+                        filter,
+                        filter == Filter.NAME_LIST ? pdu : null, // kept only for continuations
+                        q != null ? q.domainId() : null,
+                        q != null ? q.objectClass() : -1);
+        if (pending.size() >= MAX_PENDING
+                || pending.putIfAbsent(request.invokeId(), entry) != null) {
+            toDownstream.send(deny(request.invokeId(), "too many outstanding requests"));
+            return;
+        }
+        toUpstream.send(pdu);
     }
 
     private byte[] deny(long invokeId, String reason) {
@@ -241,7 +330,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             MmsPduSink toDownstream)
             throws IOException {
         if (verdict.allowed()) {
-            toUpstream.send(pdu);
+            forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
             return;
         }
         long[] itemCodes = verdict.itemCodes();
@@ -346,7 +435,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             return deniedItem("write to " + name + ": not a control attribute");
         }
         String attribute = ref.path().get(1);
-        String key = ref.dataObjectKey().orElseThrow();
+        String key = ruleKey(ref.dataObjectKey().orElseThrow());
         if (OPER.equalsIgnoreCase(attribute)) {
             ItemCheck check = checkControl(key, OPER, controlValue, RuleEngine.Check.NO_RATE_LIMIT);
             if (check.denial() == null) {
@@ -373,6 +462,16 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         }
         if (ref.path().isEmpty()) {
             return deniedItem("write to " + name + ": not a report control block attribute");
+        }
+        // Pointing an RCB at another data set (DatSet, or the whole RCB structure which contains
+        // DatSet) could select one with hidden members and leak their values through reports.
+        if (readPolicy.filters()
+                && (ref.path().size() == 1 || DAT_SET.equalsIgnoreCase(ref.path().get(1)))) {
+            return deniedItem(
+                    "write to "
+                            + name
+                            + ": changing an RCB's data set is not permitted while"
+                            + " reads are filtered");
         }
         log.info("[ALLOWED] ip={} RCB write {}", sourceIp, name);
         return ItemCheck.OK;
@@ -436,26 +535,49 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         }
         MmsReference ref = parsed.get();
         String name = ref.iecReference() + " [" + ref.fc() + "]";
-        if (readPolicy.isLnHidden(ref.domainId(), ref.ln())) {
+        boolean lnHidden = readPolicy.isLnHidden(ref.domainId(), ref.ln());
+        if (FC_CO.equalsIgnoreCase(ref.fc())) {
+            return checkControlRead(ref, name, lnHidden);
+        }
+        if (lnHidden) {
             return hiddenItem("read of " + name + ": object non-existent (hidden logical node)");
         }
         if (!readPolicy.isFcReadable(ref.fc())) {
             return hiddenItem("read of " + name + ": functional constraint not readable");
         }
-        boolean co = FC_CO.equalsIgnoreCase(ref.fc());
-        if (ref.fc() == null || (co && ref.path().size() <= 1)) {
-            // Structural read (LN, LN$CO, LN$CO$DO) would return SBO without naming it.
+        if (ref.fc() == null) {
+            // Structural read of a whole LN would return SBO without naming it.
             return deniedItem(
                     "read of " + variable.itemId() + " would implicitly select (contains SBO)");
         }
-        if (co && ref.path().size() >= 2 && SBO.equalsIgnoreCase(ref.path().get(1))) {
-            String key = ref.dataObjectKey().orElseThrow();
-            String denial = evaluate(key, "Select", Double.NaN, RuleEngine.Check.WHITELIST_ONLY);
-            return denial == null ? ItemCheck.OK : ItemCheck.denied(denial);
-        }
-        rateKeys.add(ref.dataObjectKey().orElse(ref.domainId() + "/" + ref.ln()));
+        rateKeys.add(ruleKey(ref.dataObjectKey().orElse(ref.domainId() + "/" + ref.ln())));
         log.debug("[ALLOWED] ip={} read {}", sourceIp, name);
         return ItemCheck.OK;
+    }
+
+    /**
+     * FC CO: the only permitted read is a Select, i.e. exactly {@code LN$CO$DO$SBO} (any case),
+     * judged by the control rules ({@code allow_write}). It is judged before Logical Node hiding,
+     * so a write-only object (allow_write without allow_read) can still be selected. Every other CO
+     * read is denied: structural reads ({@code LN$CO}, {@code LN$CO$DO}) would select implicitly,
+     * reads of Oper/SBOw/Cancel have no use, and longer paths (below SBO, or sub-data-object paths
+     * such as {@code LN$CO$SDO$DO$SBO}) cannot be mapped to a rule key.
+     */
+    private ItemCheck checkControlRead(MmsReference ref, String name, boolean lnHidden) {
+        if (ref.path().size() == 2 && SBO.equalsIgnoreCase(ref.path().get(1))) {
+            String key = ruleKey(ref.dataObjectKey().orElseThrow());
+            String denial = evaluate(key, "Select", Double.NaN, RuleEngine.Check.WHITELIST_ONLY);
+            if (denial == null) {
+                return ItemCheck.OK;
+            }
+            // A denied Select must not reveal that a hidden Logical Node exists.
+            return lnHidden ? ItemCheck.hidden(denial) : ItemCheck.denied(denial);
+        }
+        if (lnHidden) {
+            return hiddenItem("read of " + name + ": object non-existent (hidden logical node)");
+        }
+        return deniedItem(
+                "read of " + name + ": in FC CO only a Select (LN$CO$DO$SBO) may be read");
     }
 
     // --- Name lists and data sets ---
@@ -465,20 +587,17 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             throws IOException {
         NameListQuery q = request.nameList();
         if (!readPolicy.filters()) {
-            toUpstream.send(pdu);
+            forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
             return;
         }
         boolean variables =
                 q.objectClass() == MmsCodec.OBJECT_CLASS_NAMED_VARIABLE
                         || q.objectClass() == MmsCodec.OBJECT_CLASS_NAMED_VARIABLE_LIST;
         if (q.objectClass() == MmsCodec.OBJECT_CLASS_DOMAIN && q.scope() == Scope.VMD) {
-            toUpstream.send(pdu); // logical device list: every device has LLN0, never filtered
+            // logical device list: every device has LLN0, never filtered
+            forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
         } else if (variables && q.scope() == Scope.DOMAIN && q.domainId() != null) {
-            if (!register(request.invokeId(), PendingKind.NAME_LIST, pdu, q)) {
-                toDownstream.send(deny(request.invokeId(), "too many outstanding requests"));
-                return;
-            }
-            toUpstream.send(pdu);
+            forward(request, Filter.NAME_LIST, pdu, toUpstream, toDownstream);
         } else {
             toDownstream.send(deny(request.invokeId(), "GetNameList form not supported"));
         }
@@ -508,47 +627,94 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             toDownstream.send(deny(id, "GetNamedVariableListAttributes: unsupported name"));
             return;
         }
-        if (readPolicy.filters() && !register(id, PendingKind.DATA_SET_ATTRIBUTES, pdu, null)) {
-            toDownstream.send(deny(id, "too many outstanding requests"));
-            return;
-        }
-        toUpstream.send(pdu);
+        forward(
+                request,
+                readPolicy.filters() ? Filter.DATA_SET_ATTRIBUTES : Filter.NONE,
+                pdu,
+                toUpstream,
+                toDownstream);
     }
 
+    /**
+     * Every member must pass exactly the check a Read of that item would pass (no whole-LN or other
+     * structural member, visible Logical Node, readable FC), except that FC CO members are denied
+     * altogether: a data set member is read on every report and GI, so even a Select ({@code SBO})
+     * member would be selected outside the control rules.
+     */
     private String checkDefine(ConfirmedRequest request) {
         if (!services.isAllowDynamicDatasets()) {
             return "DefineNamedVariableList not permitted";
+        }
+        String nameDenial = checkDataSetName(request.listName(), "DefineNamedVariableList");
+        if (nameDenial != null) {
+            return nameDenial;
         }
         if (request.variables().isEmpty()) {
             return "DefineNamedVariableList without members";
         }
         for (Variable member : request.variables()) {
-            if (member.domainId() == null || member.alternateAccess()) {
-                return "DefineNamedVariableList: unsupported member addressing form";
+            String label =
+                    "DefineNamedVariableList: member " + member.domainId() + "/" + member.itemId();
+            if (member.domainId() != null) {
+                Optional<MmsReference> parsed =
+                        MmsReferenceMapper.fromMms(member.domainId(), member.itemId());
+                if (parsed.isPresent() && FC_CO.equalsIgnoreCase(parsed.get().fc())) {
+                    return label + ": control objects (FC CO) cannot be data set members";
+                }
             }
-            if (readPolicy.isHidden(member.domainId(), member.itemId())) {
-                return "DefineNamedVariableList: member "
-                        + member.domainId()
-                        + "/"
-                        + member.itemId()
-                        + " is not readable";
+            ItemCheck check = checkReadItem(member, new ArrayList<>());
+            if (check.denial() != null) {
+                return label + ": " + check.denial();
             }
         }
         log.info("[ALLOWED] ip={} DefineNamedVariableList", sourceIp);
         return null;
     }
 
-    private boolean register(long invokeId, PendingKind kind, byte[] request, NameListQuery q) {
-        if (pending.size() >= MAX_PENDING) {
-            return false;
+    /**
+     * Only deletion of named data sets (scope {@code specific}) is permitted, each name subject to
+     * the same visibility check as GetNamedVariableListAttributes. The non-specific scopes
+     * (aa-specific / domain / vmd: "all lists in ...") are denied: they would delete lists the
+     * client cannot see or name.
+     */
+    private String checkDelete(ConfirmedRequest request) {
+        if (!services.isAllowDynamicDatasets()) {
+            return "DeleteNamedVariableList not permitted";
         }
-        Pending entry =
-                new Pending(
-                        kind,
-                        request,
-                        q != null ? q.domainId() : null,
-                        q != null ? q.objectClass() : -1);
-        return pending.putIfAbsent(invokeId, entry) == null;
+        MmsCodec.DeleteQuery q = request.delete();
+        if (q == null || q.scope() != MmsCodec.DELETE_SCOPE_SPECIFIC) {
+            return "DeleteNamedVariableList: only scope 'specific' is permitted";
+        }
+        if (q.domainName() || q.names().isEmpty()) {
+            return "DeleteNamedVariableList: unsupported form (domainName or no names)";
+        }
+        for (NamedObject name : q.names()) {
+            String denial = checkDataSetName(name, "DeleteNamedVariableList");
+            if (denial != null) {
+                return denial;
+            }
+        }
+        log.info("[ALLOWED] ip={} DeleteNamedVariableList", sourceIp);
+        return null;
+    }
+
+    /** Domain-specific names in visible Logical Nodes and association-specific names only. */
+    private String checkDataSetName(NamedObject name, String service) {
+        if (name != null && name.scope() == Scope.AA) {
+            return null;
+        }
+        if (name == null || name.scope() != Scope.DOMAIN) {
+            return service + ": only domain- or association-specific data set names supported";
+        }
+        if (readPolicy.isHidden(name.domainId(), name.itemId(), false)) {
+            return service
+                    + ": data set "
+                    + name.domainId()
+                    + "/"
+                    + name.itemId()
+                    + " is in a hidden logical node";
+        }
+        return null;
     }
 
     // =====================================================================
@@ -559,19 +725,24 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     public void onUpstreamPdu(byte[] pdu, MmsPduSink toDownstream, MmsPduSink toUpstream)
             throws IOException {
         UpstreamHeader header = MmsCodec.peekUpstream(pdu);
-        if (header.kind() == UpstreamKind.OTHER) {
-            // InformationReports, LastApplError, CommandTermination, Reject, ...: unchanged.
-            toDownstream.send(pdu);
-            return;
+        switch (header.kind()) {
+            case OTHER -> {
+                // InformationReports, LastApplError, CommandTermination, ...: unchanged.
+                toDownstream.send(pdu);
+                return;
+            }
+            case REJECT -> {
+                // The IED will not answer the rejected request: free its invokeID.
+                header.invokeId().ifPresent(pending::remove);
+                toDownstream.send(pdu);
+                return;
+            }
+            default -> {
+                // confirmed response or error, handled below
+            }
         }
         if (header.invokeId().isEmpty()) {
-            if (pending.isEmpty()) {
-                toDownstream.send(pdu);
-            } else {
-                log.warn(
-                        "[BLOCKED] ip={} upstream response without readable invokeID dropped",
-                        sourceIp);
-            }
+            log.warn("[BLOCKED] ip={} upstream response without valid invokeID dropped", sourceIp);
             return;
         }
         long id = header.invokeId().getAsLong();
@@ -580,7 +751,11 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         // replaces it atomically instead of removing and re-adding it.
         Pending p = pending.get(id);
         if (p == null) {
-            toDownstream.send(pdu);
+            log.warn(
+                    "[BLOCKED] ip={} upstream response for invokeID {} without outstanding"
+                            + " request dropped",
+                    sourceIp,
+                    id);
             return;
         }
         if (header.kind() == UpstreamKind.CONFIRMED_ERROR) {
@@ -588,7 +763,25 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             toDownstream.send(pdu);
             return;
         }
-        switch (p.kind()) {
+        if (header.serviceTag().isEmpty()
+                || header.serviceTag().getAsInt() != p.service().responseTag()) {
+            // Never forward data that might have needed filtering under another service: the
+            // request is answered with an error instead and its entry is consumed.
+            pending.remove(id, p);
+            log.warn(
+                    "[BLOCKED] ip={} response to {} (invokeID {}) carries another service;"
+                            + " replaced by error",
+                    sourceIp,
+                    p.service(),
+                    id);
+            toDownstream.send(MmsCodec.serviceErrorDenied(id, "response did not match request"));
+            return;
+        }
+        switch (p.filter()) {
+            case NONE -> {
+                pending.remove(id, p);
+                toDownstream.send(pdu);
+            }
             case NAME_LIST -> filterNameList(id, p, pdu, toDownstream, toUpstream);
             case DATA_SET_ATTRIBUTES -> {
                 pending.remove(id, p);
@@ -608,7 +801,13 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         if (continuation.isPresent()) {
             // An empty page with moreFollows would leave the client without a continueAfter name.
             // Continue upstream ourselves, behind the last name the IED returned.
-            Pending next = new Pending(p.kind(), continuation.get(), p.domainId(), p.objectClass());
+            Pending next =
+                    new Pending(
+                            p.service(),
+                            p.filter(),
+                            continuation.get(),
+                            p.domainId(),
+                            p.objectClass());
             if (pending.replace(id, p, next)) {
                 toUpstream.send(continuation.get());
             }
@@ -691,17 +890,18 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     private String evaluate(String key, String kind, double value, RuleEngine.Check check) {
         WriteRequest request = new WriteRequest(PROTOCOL, key, value, sourceIp, Instant.now());
         RuleResult result = pipeline.process(request, check);
+        String shown = Double.isNaN(value) ? "-" : ValueRangeRule.format(value);
         if (!result.allowed()) {
             log.warn(
                     "[BLOCKED] ip={} {} {} value={} reason={}",
                     sourceIp,
                     kind,
                     key,
-                    value,
+                    shown,
                     result.reason());
             return result.reason() != null ? result.reason() : "denied by rule";
         }
-        log.info("[ALLOWED] ip={} {} {} value={}", sourceIp, kind, key, value);
+        log.info("[ALLOWED] ip={} {} {} value={}", sourceIp, kind, key, shown);
         return null;
     }
 

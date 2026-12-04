@@ -89,6 +89,26 @@ class Iec61850RuleEngineTest {
                 .isFalse();
     }
 
+    @Test
+    void fullAndRateLimitOnlyChecksShareOneRateLimitWindow() {
+        Iec61850PointRuleConfig rule = object(XCBR, true, null);
+        de.felixhertweck.otproxy.config.RateLimitConfig limit =
+                new de.felixhertweck.otproxy.config.RateLimitConfig();
+        limit.setMaxRequests(1);
+        limit.setPerMillis(60_000);
+        rule.setWrite(limit);
+
+        RuleEngine engine = engine(rule);
+        assertThat(engine.evaluate(control(XCBR, 1)).allowed()).isTrue();
+        assertThat(engine.evaluate(control(XCBR, 1), RuleEngine.Check.RATE_LIMIT_ONLY).allowed())
+                .isFalse();
+
+        RuleEngine reversed = engine(rule);
+        assertThat(reversed.evaluate(control(XCBR, 1), RuleEngine.Check.RATE_LIMIT_ONLY).allowed())
+                .isTrue();
+        assertThat(reversed.evaluate(control(XCBR, 1)).allowed()).isFalse();
+    }
+
     private WriteRequest control(String reference, double value) {
         return new WriteRequest("iec61850", reference, value, "mms", Instant.now());
     }

@@ -228,18 +228,121 @@ class MmsRequestInspectorTest {
     void otherReadsAreForwardedUnchanged() throws IOException {
         MmsRequestInspector in = inspector(object(false, null, null));
         for (String item :
-                new String[] {
-                    "XCBR1$ST$Pos$stVal",
-                    "MMXU1$MX$TotW",
-                    "XCBR1$CF$Pos$ctlModel",
-                    POS + "$Oper",
-                    POS + "$SBOw"
-                }) {
+                new String[] {"XCBR1$ST$Pos$stVal", "MMXU1$MX$TotW", "XCBR1$CF$Pos$ctlModel"}) {
             byte[] pdu = MmsTestPdus.read(3, item);
             Outcome o = run(in, pdu);
             assertThat(o.upstream()).as(item).hasSize(1);
             assertThat(o.upstream().get(0)).isEqualTo(pdu);
         }
+    }
+
+    @Test
+    void coReadsOtherThanAnExactSelectAreDenied() throws IOException {
+        // Even with allow_write: only LN$CO$DO$SBO is a permitted CO read (a Select).
+        MmsRequestInspector in = inspector(object(true, null, null));
+        assertThat(run(in, MmsTestPdus.read(3, POS + "$SBO")).forwarded()).isTrue();
+        for (String item :
+                new String[] {
+                    POS + "$Oper",
+                    POS + "$SBOw",
+                    POS + "$Cancel",
+                    POS + "$SBO$ctlVal",
+                    // controllable sub-data object: would select on the IED, but has no rule key
+                    "XCBR1$CO$Pos$Sub$SBO",
+                    "XCBR1$CO$Pos$Sub$Oper"
+                }) {
+            Outcome o = run(in, MmsTestPdus.read(3, item));
+            assertThat(o.forwarded()).as(item).isFalse();
+            assertThat(
+                            o.response()
+                                    .getConfirmedResponsePDU()
+                                    .getService()
+                                    .getRead()
+                                    .getListOfAccessResult()
+                                    .getAccessResult()
+                                    .get(0)
+                                    .getFailure()
+                                    .longValue())
+                    .as(item)
+                    .isEqualTo(3);
+        }
+    }
+
+    @Test
+    void identifiersWithNulOrOtherCharactersAreNeverForwarded() throws IOException {
+        // A C-based IED stops at NUL: "...$SBO\0" would be a Select, "LLN0\0$ST$Mod" a whole-LN
+        // read. Every identifier must be [A-Za-z0-9_$].
+        MmsRequestInspector in = inspector(object(false, null, null));
+        for (String item :
+                new String[] {
+                    POS + "$SBO\0",
+                    "LLN0\0$ST$Mod",
+                    "XCBR1$ST$Pos\0$stVal",
+                    "XCBR1$ST$Pos stVal",
+                    "XCBR1$ST$Pos\u00e9"
+                }) {
+            Outcome o = run(in, MmsTestPdus.read(3, item));
+            assertDeniedError(o, 3);
+        }
+        Outcome domain = run(in, MmsTestPdus.read(3, MmsTestPdus.var("Relay\0IED", "LLN0$ST$Mod")));
+        assertDeniedError(domain, 3);
+        assertThat(evaluated).isEmpty();
+    }
+
+    @Test
+    void writesCannotUseNulOrSubDataObjectPathsToReachControls() throws IOException {
+        MmsRequestInspector in = inspector(object(false, null, null));
+        for (String item : new String[] {POS + "$Oper\0", POS + "\0$Oper"}) {
+            Outcome o =
+                    run(
+                            in,
+                            MmsTestPdus.write(
+                                    5, item, MmsTestPdus.control(MmsTestPdus.bool(true))));
+            assertDeniedError(o, 5);
+        }
+        // SDO path: never mapped to the DO's rule, denied as "not a control attribute"
+        MmsRequestInspector allowed = inspector(object(true, null, null));
+        assertDeniedWrite(
+                run(
+                        allowed,
+                        MmsTestPdus.write(
+                                5,
+                                "XCBR1$CO$Pos$Sub$Oper",
+                                MmsTestPdus.control(MmsTestPdus.bool(true)))),
+                5,
+                1);
+        assertThat(evaluated).isEmpty();
+    }
+
+    @Test
+    void unsignedCtlValMustBeACanonicalUnsigned32() throws IOException {
+        // "86 01 FF" is -1 in BER but 255 for an IED reading the octets as unsigned: malformed.
+        MmsRequestInspector in = inspector(object(true, range(0, 1000), null));
+        assertThat(write(in, MmsTestPdus.unsigned(255)).forwarded()).isTrue();
+        assertThat(evaluated.get(evaluated.size() - 1).value()).isEqualTo(255.0);
+        assertThat(write(in, MmsTestPdus.unsigned(-1)).forwarded()).isFalse();
+        assertThat(write(in, MmsTestPdus.unsigned(-200)).forwarded()).isFalse();
+        assertThat(write(in, MmsTestPdus.unsigned(1L << 32)).forwarded()).isFalse();
+        MmsRequestInspector wide = inspector(object(true, range(-1e12, 1e12), null));
+        assertThat(write(wide, MmsTestPdus.unsigned(0xFFFF_FFFFL)).forwarded()).isTrue();
+        assertThat(write(wide, MmsTestPdus.unsigned(1L << 32)).forwarded()).isFalse();
+    }
+
+    @Test
+    void booleanTrueEncodedAsAnyNonZeroOctetIsAcceptedAndForwardedUnchanged() throws IOException {
+        // libiec61850 / DER encoders send TRUE as FF; iec61850bean re-encodes 01.
+        MmsRequestInspector in = inspector(object(true, range(1, 1), null));
+        byte[] canonical =
+                MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(MmsTestPdus.bool(true)));
+        for (int value : new int[] {0xFF, 0x80, 0x02}) {
+            byte[] pdu = MmsTestPdus.withBooleanTrueAs(canonical, 0x83, value);
+            Outcome o = run(in, pdu);
+            assertThat(o.upstream()).as("TRUE as %02X", value).hasSize(1);
+            assertThat(o.upstream().get(0)).isSameAs(pdu);
+            assertThat(evaluated.get(evaluated.size() - 1).value()).isEqualTo(1.0);
+        }
+        // FALSE (00) is not affected: out of the range [1, 1]
+        assertThat(write(in, MmsTestPdus.bool(false)).forwarded()).isFalse();
     }
 
     @Test
@@ -511,10 +614,20 @@ class MmsRequestInspectorTest {
         return run(in, MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(ctlVal)));
     }
 
+    /**
+     * Feeds one PDU through the inspector. A forwarded request is then completed by an IED error
+     * response, so that its invokeID is free again (every forwarded request stays outstanding until
+     * answered).
+     */
     private static Outcome run(MmsRequestInspector inspector, byte[] pdu) throws IOException {
         List<byte[]> up = new ArrayList<>();
         List<byte[]> down = new ArrayList<>();
         inspector.onDownstreamPdu(pdu, up::add, down::add);
+        if (!up.isEmpty()
+                && MmsCodec.decode(up.get(0)) instanceof MmsCodec.ConfirmedRequest request) {
+            inspector.onUpstreamPdu(
+                    MmsCodec.serviceErrorDenied(request.invokeId(), "test"), b -> {}, b -> {});
+        }
         return new Outcome(up, down);
     }
 

@@ -32,7 +32,7 @@ public class ValueRangeRule implements Rule {
     }
 
     /** Prints integral values without a fractional part so messages match the former int output. */
-    private static String format(double v) {
+    public static String format(double v) {
         if (v == Math.rint(v) && Math.abs(v) < 1e15) {
             return Long.toString((long) v);
         }

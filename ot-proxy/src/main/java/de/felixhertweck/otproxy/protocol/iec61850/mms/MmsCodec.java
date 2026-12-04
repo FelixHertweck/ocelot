@@ -2,12 +2,14 @@ package de.felixhertweck.otproxy.protocol.iec61850.mms;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 
 import com.beanit.asn1bean.ber.ReverseByteArrayOutputStream;
@@ -23,6 +25,7 @@ import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedServiceResponse;
 import com.beanit.iec61850bean.internal.mms.asn1.Data;
 import com.beanit.iec61850bean.internal.mms.asn1.DataAccessError;
 import com.beanit.iec61850bean.internal.mms.asn1.DefineNamedVariableListRequest;
+import com.beanit.iec61850bean.internal.mms.asn1.DeleteNamedVariableListRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.GetNameListRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.GetNameListResponse;
 import com.beanit.iec61850bean.internal.mms.asn1.GetNamedVariableListAttributesResponse;
@@ -31,6 +34,7 @@ import com.beanit.iec61850bean.internal.mms.asn1.MMSpdu;
 import com.beanit.iec61850bean.internal.mms.asn1.ObjectName;
 import com.beanit.iec61850bean.internal.mms.asn1.ReadRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.ReadResponse;
+import com.beanit.iec61850bean.internal.mms.asn1.RejectPDU;
 import com.beanit.iec61850bean.internal.mms.asn1.ServiceError;
 import com.beanit.iec61850bean.internal.mms.asn1.Unsigned32;
 import com.beanit.iec61850bean.internal.mms.asn1.VariableAccessSpecification;
@@ -46,7 +50,13 @@ import com.beanit.iec61850bean.internal.mms.asn1.WriteResponse;
  * <p>Decoding is strict (fail-closed): a PDU is only reported as decoded if re-encoding the decoded
  * object tree yields exactly the received bytes. Anything the generated codec silently ignores
  * (unknown fields, trailing bytes, indefinite lengths, non-minimal encodings) therefore ends up as
- * {@link Undecodable}, which the policy layer must treat as hostile.
+ * {@link Undecodable}, which the policy layer must treat as hostile. The single tolerated
+ * difference is the content octet of a BOOLEAN (see {@link #sameExceptBooleanTrue}).
+ *
+ * <p>Every MMS Identifier of a request must consist of {@code [A-Za-z0-9_$]} only (ISO 9506
+ * Identifier character set); anything else (e.g. a NUL byte that a C-based IED would treat as end
+ * of string) makes the request undecodable. invokeIDs are Unsigned32: accepted only as canonical
+ * BER INTEGERs in {@code 0..2^32-1}, and represented as that number in both directions.
  */
 public final class MmsCodec {
 
@@ -71,30 +81,62 @@ public final class MmsCodec {
     public static final long OBJECT_CLASS_NAMED_VARIABLE_LIST = 2;
     public static final long OBJECT_CLASS_DOMAIN = 9;
 
+    /** DeleteNamedVariableList scopeOfDelete {@code specific} (the ASN.1 default). */
+    public static final long DELETE_SCOPE_SPECIFIC = 0;
+
+    /** ISO 9506 RejectPDU reason confirmed-requestPDU {@code invalid-invokeID}. */
+    public static final long REJECT_INVALID_INVOKE_ID = 3;
+
+    private static final long UNSIGNED32_MAX = 0xFFFF_FFFFL;
+
+    private static final int TAG_CONFIRMED_REQUEST = 0xA0;
     private static final int TAG_CONFIRMED_RESPONSE = 0xA1;
     private static final int TAG_CONFIRMED_ERROR = 0xA2;
+    private static final int TAG_REJECT = 0xA4;
+
+    /**
+     * Tags of every BOOLEAN in the MMS ASN.1 module used by the generated codec (all context
+     * specific, primitive): {@code [0]} (ReadRequest.specificationWithResult, mmsDeletable,
+     * TypeDescription packed), {@code [1]} (moreFollows), {@code [3]} (Data.boolean), {@code [12]}
+     * (TypeDescription binary-time).
+     */
+    private static final int[] BOOLEAN_TAGS = {0x80, 0x81, 0x83, 0x8C};
 
     private MmsCodec() {}
 
     /** Confirmed services the generated codec knows about. */
     public enum Service {
         /** Identify and Status are not in the generated codec; recognised structurally. */
-        IDENTIFY,
-        STATUS,
-        GET_NAME_LIST,
-        READ,
-        WRITE,
-        GET_VARIABLE_ACCESS_ATTRIBUTES,
-        DEFINE_NAMED_VARIABLE_LIST,
-        GET_NAMED_VARIABLE_LIST_ATTRIBUTES,
-        DELETE_NAMED_VARIABLE_LIST,
-        FILE_OPEN,
-        FILE_READ,
-        FILE_CLOSE,
-        FILE_DELETE,
-        FILE_DIRECTORY,
+        IDENTIFY(2),
+        STATUS(0),
+        GET_NAME_LIST(1),
+        READ(4),
+        WRITE(5),
+        GET_VARIABLE_ACCESS_ATTRIBUTES(6),
+        DEFINE_NAMED_VARIABLE_LIST(11),
+        GET_NAMED_VARIABLE_LIST_ATTRIBUTES(12),
+        DELETE_NAMED_VARIABLE_LIST(13),
+        FILE_OPEN(72),
+        FILE_READ(73),
+        FILE_CLOSE(74),
+        FILE_DELETE(76),
+        FILE_DIRECTORY(77),
         /** Decoded, but none of the known services was selected. */
-        UNKNOWN
+        UNKNOWN(-1);
+
+        private final int responseTag;
+
+        Service(int responseTag) {
+            this.responseTag = responseTag;
+        }
+
+        /**
+         * Context tag number of this service in ConfirmedServiceResponse (ISO 9506-2), {@code -1}
+         * for {@link #UNKNOWN}.
+         */
+        public int responseTag() {
+            return responseTag;
+        }
     }
 
     /**
@@ -102,6 +144,23 @@ public final class MmsCodec {
      * domain-specific; vmd-specific, aa-specific or missing names have {@code domainId == null}.
      */
     public record Variable(String domainId, String itemId, boolean alternateAccess) {}
+
+    /**
+     * An ObjectName with its scope. {@code domainId} is set iff {@code scope == DOMAIN}; {@code
+     * itemId} is the item (domain scope) or the identifier (VMD / AA scope); both {@code null} for
+     * {@link Scope#UNKNOWN}.
+     */
+    public record NamedObject(Scope scope, String domainId, String itemId) {}
+
+    /**
+     * Relevant parts of a DeleteNamedVariableList request.
+     *
+     * @param scope scopeOfDelete ({@link #DELETE_SCOPE_SPECIFIC} if absent), {@code -1} if it is
+     *     not a small non-negative number
+     * @param names listOfVariableListName (empty if absent)
+     * @param domainName true if the {@code domainName} field is present
+     */
+    public record DeleteQuery(long scope, List<NamedObject> names, boolean domainName) {}
 
     /** Result of {@link #decode(byte[])}. */
     public sealed interface Pdu permits ConfirmedRequest, ConcludeRequest, OtherPdu, Undecodable {}
@@ -119,6 +178,9 @@ public final class MmsCodec {
      *     DefineNamedVariableList: the data set; else {@code null}. Non domain-specific names have
      *     {@code domainId == null}.
      * @param nameList GetNameList only, else {@code null}
+     * @param listName DefineNamedVariableList: the new data set name with its scope, else {@code
+     *     null}
+     * @param delete DeleteNamedVariableList only, else {@code null}
      */
     public record ConfirmedRequest(
             long invokeId,
@@ -128,11 +190,13 @@ public final class MmsCodec {
             int dataCount,
             List<OptionalDouble> controlValues,
             Variable name,
-            NameListQuery nameList)
+            NameListQuery nameList,
+            NamedObject listName,
+            DeleteQuery delete)
             implements Pdu {
 
         ConfirmedRequest(long invokeId, Service service) {
-            this(invokeId, service, List.of(), false, 0, List.of(), null, null);
+            this(invokeId, service, List.of(), false, 0, List.of(), null, null, null, null);
         }
     }
 
@@ -159,11 +223,20 @@ public final class MmsCodec {
     public enum UpstreamKind {
         CONFIRMED_RESPONSE,
         CONFIRMED_ERROR,
+        REJECT,
         OTHER
     }
 
-    /** First-level look at an upstream PDU: kind and (for confirmed PDUs) the invokeID. */
-    public record UpstreamHeader(UpstreamKind kind, OptionalLong invokeId) {}
+    /**
+     * First-level look at an upstream PDU.
+     *
+     * @param invokeId the invokeID of a Confirmed-Response/-Error or the originalInvokeID of a
+     *     Reject; empty if absent or not a canonical Unsigned32
+     * @param serviceTag Confirmed-Response only: the context tag number of the service response
+     *     (compare with {@link Service#responseTag()}); empty otherwise or if unreadable
+     */
+    public record UpstreamHeader(
+            UpstreamKind kind, OptionalLong invokeId, OptionalInt serviceTag) {}
 
     /** MMS Conclude-Request. */
     public record ConcludeRequest() implements Pdu {}
@@ -174,11 +247,24 @@ public final class MmsCodec {
     /**
      * Bytes that did not decode (or did not round-trip).
      *
-     * @param confirmedRequestInvokeId set if the bytes at least look like a Confirmed-Request, so
-     *     that the policy layer can answer it
+     * @param confirmedRequestInvokeId set if the bytes at least look like a Confirmed-Request with
+     *     a valid invokeID, so that the policy layer can answer it
+     * @param invalidInvokeId the bytes look like a Confirmed-Request whose invokeID is not a
+     *     canonical Unsigned32 (negative, longer than 32 bits, non-minimal); such a request can
+     *     only be answered with a Reject without originalInvokeID
      */
-    public record Undecodable(String reason, OptionalLong confirmedRequestInvokeId)
+    public record Undecodable(
+            String reason, OptionalLong confirmedRequestInvokeId, boolean invalidInvokeId)
             implements Pdu {}
+
+    /** Thrown while converting a decoded request whose content the policy must not accept. */
+    private static final class MalformedException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        MalformedException(String message) {
+            super(message, null, false, false);
+        }
+    }
 
     // --- Decoding ---
 
@@ -190,7 +276,7 @@ public final class MmsCodec {
             if (in.available() != 0) {
                 return undecodable("trailing bytes after MMS PDU", bytes);
             }
-            if (!Arrays.equals(encodeToBytes(pdu), bytes)) {
+            if (!sameExceptBooleanTrue(bytes, encodeToBytes(pdu))) {
                 return undecodable("non-canonical or partially ignored encoding", bytes);
             }
         } catch (IOException | RuntimeException e) {
@@ -198,7 +284,11 @@ public final class MmsCodec {
                     .orElseGet(() -> undecodable("decode error: " + e.getMessage(), bytes));
         }
         if (pdu.getConfirmedRequestPDU() != null) {
-            return toConfirmedRequest(pdu.getConfirmedRequestPDU(), bytes);
+            try {
+                return toConfirmedRequest(pdu.getConfirmedRequestPDU(), bytes);
+            } catch (MalformedException e) {
+                return undecodable(e.getMessage(), bytes);
+            }
         }
         if (pdu.getConcludeRequestPDU() != null) {
             return new ConcludeRequest();
@@ -207,14 +297,19 @@ public final class MmsCodec {
     }
 
     private static Pdu undecodable(String reason, byte[] bytes) {
-        return new Undecodable(reason, looseInvokeId(bytes));
+        RawInvokeId raw = rawInvokeId(bytes, TAG_CONFIRMED_REQUEST);
+        return new Undecodable(reason, raw.value(), raw.present() && raw.value().isEmpty());
     }
 
     private static Pdu toConfirmedRequest(ConfirmedRequestPDU req, byte[] bytes) {
         if (req.getInvokeID() == null || req.getService() == null) {
             return undecodable("confirmed request without invokeID or service", bytes);
         }
-        long invokeId = req.getInvokeID().longValue();
+        OptionalLong checkedId = unsigned32(req.getInvokeID().value);
+        if (checkedId.isEmpty()) {
+            return new Undecodable("invokeID is not an Unsigned32", OptionalLong.empty(), true);
+        }
+        long invokeId = checkedId.getAsLong();
         ConfirmedServiceRequest svc = req.getService();
         if (svc.getRead() != null) {
             return readRequest(invokeId, svc.getRead());
@@ -226,6 +321,8 @@ public final class MmsCodec {
         Variable name = null;
         List<Variable> members = List.of();
         NameListQuery nameList = null;
+        NamedObject listName = null;
+        DeleteQuery delete = null;
         if (service == Service.GET_VARIABLE_ACCESS_ATTRIBUTES) {
             name = variable(svc.getGetVariableAccessAttributes().getName(), false);
         } else if (service == Service.GET_NAMED_VARIABLE_LIST_ATTRIBUTES) {
@@ -233,26 +330,32 @@ public final class MmsCodec {
         } else if (service == Service.DEFINE_NAMED_VARIABLE_LIST) {
             DefineNamedVariableListRequest define = svc.getDefineNamedVariableList();
             name = variable(define.getVariableListName(), false);
+            listName = namedObject(define.getVariableListName());
             members = defs(define.getListOfVariable());
+        } else if (service == Service.DELETE_NAMED_VARIABLE_LIST) {
+            delete = deleteQuery(svc.getDeleteNamedVariableList());
         } else if (service == Service.GET_NAME_LIST) {
             nameList = nameListQuery(svc.getGetNameList());
         }
         return new ConfirmedRequest(
-                invokeId, service, members, false, 0, List.of(), name, nameList);
+                invokeId, service, members, false, 0, List.of(), name, nameList, listName, delete);
     }
 
     private static NameListQuery nameListQuery(GetNameListRequest req) {
         long objectClass =
                 req.getObjectClass() != null && req.getObjectClass().getBasicObjectClass() != null
-                        ? req.getObjectClass().getBasicObjectClass().longValue()
+                        ? smallNonNegative(req.getObjectClass().getBasicObjectClass())
                         : -1;
+        if (req.getContinueAfter() != null) {
+            identifier(req.getContinueAfter()); // validated only; the IED interprets it
+        }
         GetNameListRequest.ObjectScope scope = req.getObjectScope();
         if (scope == null) {
             return new NameListQuery(objectClass, Scope.UNKNOWN, null);
         }
         if (scope.getDomainSpecific() != null) {
             return new NameListQuery(
-                    objectClass, Scope.DOMAIN, scope.getDomainSpecific().toString());
+                    objectClass, Scope.DOMAIN, identifier(scope.getDomainSpecific()));
         }
         if (scope.getVmdSpecific() != null) {
             return new NameListQuery(objectClass, Scope.VMD, null);
@@ -263,13 +366,110 @@ public final class MmsCodec {
         return new NameListQuery(objectClass, Scope.UNKNOWN, null);
     }
 
+    private static DeleteQuery deleteQuery(DeleteNamedVariableListRequest req) {
+        long scope =
+                req.getScopeOfDelete() != null
+                        ? smallNonNegative(req.getScopeOfDelete())
+                        : DELETE_SCOPE_SPECIFIC;
+        List<NamedObject> names = new ArrayList<>();
+        if (req.getListOfVariableListName() != null) {
+            for (ObjectName name : req.getListOfVariableListName().getObjectName()) {
+                names.add(namedObject(name));
+            }
+        }
+        boolean domainName = req.getDomainName() != null;
+        if (domainName && req.getDomainName().getBasic() != null) {
+            identifier(req.getDomainName().getBasic()); // validated only
+        }
+        return new DeleteQuery(scope, names, domainName);
+    }
+
     private static Variable variable(ObjectName name, boolean alternateAccess) {
-        if (name != null && name.getDomainSpecific() != null) {
-            ObjectName.DomainSpecific ds = name.getDomainSpecific();
-            return new Variable(
-                    ds.getDomainID().toString(), ds.getItemID().toString(), alternateAccess);
+        NamedObject named = namedObject(name);
+        if (named.scope() == Scope.DOMAIN) {
+            return new Variable(named.domainId(), named.itemId(), alternateAccess);
         }
         return new Variable(null, null, alternateAccess);
+    }
+
+    /** Converts an ObjectName, validating every Identifier in it. */
+    private static NamedObject namedObject(ObjectName name) {
+        if (name == null) {
+            return new NamedObject(Scope.UNKNOWN, null, null);
+        }
+        if (name.getDomainSpecific() != null) {
+            ObjectName.DomainSpecific ds = name.getDomainSpecific();
+            if (ds.getDomainID() == null || ds.getItemID() == null) {
+                throw new MalformedException("incomplete domain-specific name");
+            }
+            return new NamedObject(
+                    Scope.DOMAIN, identifier(ds.getDomainID()), identifier(ds.getItemID()));
+        }
+        if (name.getVmdSpecific() != null) {
+            return new NamedObject(Scope.VMD, null, identifier(name.getVmdSpecific()));
+        }
+        if (name.getAaSpecific() != null) {
+            return new NamedObject(Scope.AA, null, identifier(name.getAaSpecific()));
+        }
+        return new NamedObject(Scope.UNKNOWN, null, null);
+    }
+
+    /**
+     * The Identifier as a String if every octet is in {@code [A-Za-z0-9_$]} (ISO 9506 Identifier
+     * character set) and it is not empty; otherwise the request is malformed. This rules out NUL
+     * and any other octet that the IED could interpret differently from the policy (e.g. a C string
+     * ending at {@code \0}).
+     */
+    private static String identifier(BerVisibleString id) {
+        if (!isValidIdentifier(id.value)) {
+            throw new MalformedException("MMS identifier with characters outside [A-Za-z0-9_$]");
+        }
+        return new String(id.value, StandardCharsets.US_ASCII);
+    }
+
+    /** True if {@code value} is a non-empty ISO 9506 Identifier ({@code [A-Za-z0-9_$]+}). */
+    static boolean isValidIdentifier(byte[] value) {
+        if (value == null || value.length == 0) {
+            return false;
+        }
+        for (byte b : value) {
+            if (!isIdentifierChar(b)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Like {@link #isValidIdentifier(byte[])} for a String. */
+    public static boolean isValidIdentifier(String value) {
+        return value != null
+                && !value.isEmpty()
+                && value.chars().allMatch(MmsCodec::isIdentifierChar);
+    }
+
+    private static boolean isIdentifierChar(int c) {
+        return (c >= 'A' && c <= 'Z')
+                || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9')
+                || c == '_'
+                || c == '$';
+    }
+
+    /** {@code value} if it lies in {@code 0..2^32-1}, else empty. */
+    static OptionalLong unsigned32(BigInteger value) {
+        if (value == null || value.signum() < 0 || value.bitLength() > 32) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(value.longValue());
+    }
+
+    /** An enumeration-like INTEGER as a number in {@code 0..2^31-1}, else {@code -1}. */
+    private static long smallNonNegative(BerInteger value) {
+        if (value == null || value.value == null) {
+            return -1;
+        }
+        BigInteger v = value.value;
+        return v.signum() < 0 || v.bitLength() > 31 ? -1 : v.longValue();
     }
 
     private static List<Variable> defs(VariableDefs defs) {
@@ -301,14 +501,13 @@ public final class MmsCodec {
                 return Optional.empty();
             }
             int n = b[3] & 0xFF;
-            if (n < 1 || n > 5 || (b[4] & 0x80) != 0) { // also rejects negative invokeIDs
+            // canonical Unsigned32 only (rejects negative, over-long and non-minimal invokeIDs)
+            OptionalLong id = canonicalUnsigned32(b, 4, n);
+            if (id.isEmpty()) {
                 return Optional.empty();
             }
             int serviceAt = 4 + n;
-            long invokeId = 0;
-            for (int k = 0; k < n; k++) {
-                invokeId = (invokeId << 8) | (b[4 + k] & 0xFF);
-            }
+            long invokeId = id.getAsLong();
             int remaining = b.length - serviceAt;
             if (remaining == 2 && (b[serviceAt] & 0xFF) == 0x82 && b[serviceAt + 1] == 0) {
                 return Optional.of(new ConfirmedRequest(invokeId, Service.IDENTIFY));
@@ -350,6 +549,8 @@ public final class MmsCodec {
                 0,
                 List.of(),
                 null,
+                null,
+                null,
                 null);
     }
 
@@ -369,6 +570,8 @@ public final class MmsCodec {
                 values.size(),
                 values,
                 null,
+                null,
+                null,
                 null);
     }
 
@@ -383,12 +586,7 @@ public final class MmsCodec {
                     def.getVariableSpecification() != null
                             ? def.getVariableSpecification().getName()
                             : null;
-            if (name != null && name.getDomainSpecific() != null) {
-                ObjectName.DomainSpecific ds = name.getDomainSpecific();
-                out.add(new Variable(ds.getDomainID().toString(), ds.getItemID().toString(), alt));
-            } else {
-                out.add(new Variable(null, null, alt));
-            }
+            out.add(variable(name, alt));
         }
         return out;
     }
@@ -414,10 +612,16 @@ public final class MmsCodec {
             return OptionalDouble.of(d.getBool().value ? 1 : 0);
         }
         if (d.getInteger() != null) {
-            return OptionalDouble.of(d.getInteger().value.doubleValue());
+            // MMS integers are at most 64 bit (IEC 61850 INT64)
+            BigInteger v = d.getInteger().value;
+            return v.bitLength() > 63 ? OptionalDouble.empty() : OptionalDouble.of(v.doubleValue());
         }
         if (d.getUnsigned() != null) {
-            return OptionalDouble.of(d.getUnsigned().value.doubleValue());
+            // BER INTEGER is two's complement: "86 01 FF" is -1, which an IED reading the octets
+            // as unsigned would see as 255. Only canonical non-negative values up to 32 bit
+            // (IEC 61850 INT32U) are accepted, so policy and IED agree on the number.
+            OptionalLong v = unsigned32(d.getUnsigned().value);
+            return v.isPresent() ? OptionalDouble.of(v.getAsLong()) : OptionalDouble.empty();
         }
         if (d.getFloatingPoint() != null) {
             return floatingPoint(d.getFloatingPoint().value);
@@ -473,17 +677,23 @@ public final class MmsCodec {
     }
 
     /**
-     * Best-effort invokeID of something that looks like a Confirmed-Request ({@code A0 len 02 len
-     * value ...}), used to answer requests the generated codec cannot decode (e.g. Identify).
+     * The invokeID field of something that looks like a confirmed PDU ({@code outerTag len 02 len
+     * value ...}; Confirmed-Error uses {@code [0] IMPLICIT}, tag {@code 80}). Used to answer
+     * requests the generated codec cannot decode and to correlate upstream responses without
+     * decoding them.
+     *
+     * @param present the PDU has the outer tag and an invokeID TLV header
+     * @param value the invokeID if it is a canonical Unsigned32
+     * @param end offset just behind the invokeID TLV (valid only if {@code present})
      */
-    private static OptionalLong looseInvokeId(byte[] b) {
-        return looseInvokeId(b, 0xA0);
+    private record RawInvokeId(boolean present, OptionalLong value, int end) {
+        static final RawInvokeId ABSENT = new RawInvokeId(false, OptionalLong.empty(), -1);
     }
 
-    private static OptionalLong looseInvokeId(byte[] b, int outerTag) {
+    private static RawInvokeId rawInvokeId(byte[] b, int outerTag) {
         try {
-            if (b.length < 5 || (b[0] & 0xFF) != outerTag) {
-                return OptionalLong.empty();
+            if (b.length < 4 || (b[0] & 0xFF) != outerTag) {
+                return RawInvokeId.ABSENT;
             }
             int i = 1;
             int lenOctets = 1;
@@ -493,41 +703,207 @@ public final class MmsCodec {
             i += lenOctets;
             // invokeID: universal INTEGER in requests/responses, [0] IMPLICIT in Confirmed-Error
             int invokeTag = outerTag == TAG_CONFIRMED_ERROR ? 0x80 : 0x02;
-            if ((b[i] & 0xFF) != invokeTag) {
-                return OptionalLong.empty();
-            }
-            int n = b[i + 1] & 0xFF;
-            if (n < 1 || n > 5 || i + 2 + n > b.length) {
-                return OptionalLong.empty();
-            }
-            long v = 0;
-            for (int k = 0; k < n; k++) {
-                v = (v << 8) | (b[i + 2 + k] & 0xFF);
-            }
-            return OptionalLong.of(v);
+            return field(b, i, invokeTag);
         } catch (RuntimeException e) {
+            return RawInvokeId.ABSENT;
+        }
+    }
+
+    /** An Unsigned32 TLV with the given one-octet tag at {@code at}. */
+    private static RawInvokeId field(byte[] b, int at, int tag) {
+        if (at + 1 >= b.length || (b[at] & 0xFF) != tag) {
+            return RawInvokeId.ABSENT;
+        }
+        int n = b[at + 1] & 0xFF;
+        if (n > 0x7F || at + 2 + n > b.length) {
+            return new RawInvokeId(true, OptionalLong.empty(), -1);
+        }
+        return new RawInvokeId(true, canonicalUnsigned32(b, at + 2, n), at + 2 + n);
+    }
+
+    /**
+     * Interprets {@code n} content octets of a BER INTEGER at {@code off} as an Unsigned32: only
+     * minimal two's complement encodings of {@code 0..2^32-1} are accepted. This is the one
+     * representation of invokeIDs in both directions; {@code 02 01 FF} (-1) is rejected rather than
+     * read as 255.
+     */
+    static OptionalLong canonicalUnsigned32(byte[] b, int off, int n) {
+        if (n < 1 || n > 5 || off + n > b.length) {
             return OptionalLong.empty();
         }
+        if ((b[off] & 0x80) != 0) {
+            return OptionalLong.empty(); // negative
+        }
+        if (n > 1 && b[off] == 0 && (b[off + 1] & 0x80) == 0) {
+            return OptionalLong.empty(); // non-minimal leading zero
+        }
+        if (n == 5 && b[off] != 0) {
+            return OptionalLong.empty(); // more than 32 bits
+        }
+        long v = 0;
+        for (int k = 0; k < n; k++) {
+            v = (v << 8) | (b[off + k] & 0xFF);
+        }
+        return v <= UNSIGNED32_MAX ? OptionalLong.of(v) : OptionalLong.empty();
+    }
+
+    /**
+     * Compares a received PDU with the re-encoding of its decoded form. They must be identical,
+     * except for one kind of octet: the content octet of a BOOLEAN that was non-zero but not {@code
+     * 01} on the wire ({@code BerBoolean} decodes any non-zero octet as true and always re-encodes
+     * {@code 01}; DER encoders such as libiec61850 send {@code FF}).
+     *
+     * <p>Why this tolerance cannot hide anything else: the original is walked as a BER TLV tree and
+     * a difference is accepted only at the content octet of a <em>primitive</em> TLV whose
+     * one-octet tag is one of {@link #BOOLEAN_TAGS}, whose length octet is {@code 01}, where the
+     * re-encoding has {@code 01} and the original a non-zero octet. All other octets (tags,
+     * lengths, every other content) must be equal, so the TLV structure is identical. The other
+     * types that use those tags in the MMS module (INTEGER/Unsigned, ENUMERATED, Identifier and
+     * other strings, OCTET STRING time values) re-encode a one-octet content unchanged, so a
+     * difference there can only come from a BOOLEAN.
+     */
+    static boolean sameExceptBooleanTrue(byte[] original, byte[] reencoded) {
+        if (Arrays.equals(original, reencoded)) {
+            return true;
+        }
+        if (original.length != reencoded.length) {
+            return false;
+        }
+        boolean[] booleanContent = new boolean[original.length];
+        if (!markBooleanContent(original, 0, original.length, booleanContent, 0)) {
+            return false;
+        }
+        for (int i = 0; i < original.length; i++) {
+            if (original[i] != reencoded[i]
+                    && !(booleanContent[i] && original[i] != 0 && reencoded[i] == 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Marks content octets of one-octet primitive BOOLEAN-tagged TLVs; false if not valid BER. */
+    private static boolean markBooleanContent(
+            byte[] b, int from, int to, boolean[] marks, int depth) {
+        if (depth > 64) {
+            return false;
+        }
+        int i = from;
+        while (i < to) {
+            int tag = b[i] & 0xFF;
+            boolean constructed = (tag & 0x20) != 0;
+            boolean singleOctetTag = (tag & 0x1F) != 0x1F;
+            i++;
+            if (!singleOctetTag) {
+                while (i < to && (b[i] & 0x80) != 0) {
+                    i++;
+                }
+                i++;
+            }
+            if (i >= to) {
+                return false;
+            }
+            int len = b[i] & 0xFF;
+            i++;
+            if (len == 0x80) {
+                return false; // indefinite length
+            }
+            if (len > 0x80) {
+                int octets = len & 0x7F;
+                if (octets > 3 || i + octets > to) {
+                    return false;
+                }
+                len = 0;
+                for (int k = 0; k < octets; k++) {
+                    len = (len << 8) | (b[i++] & 0xFF);
+                }
+            }
+            if (len > to - i) {
+                return false;
+            }
+            if (constructed) {
+                if (!markBooleanContent(b, i, i + len, marks, depth + 1)) {
+                    return false;
+                }
+            } else if (singleOctetTag && len == 1 && isBooleanTag(tag)) {
+                marks[i] = true;
+            }
+            i += len;
+        }
+        return i == to;
+    }
+
+    private static boolean isBooleanTag(int tag) {
+        for (int t : BOOLEAN_TAGS) {
+            if (t == tag) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // --- Upstream PDUs ---
 
     /**
-     * Classifies an upstream PDU without decoding it: Confirmed-Response ({@code A1}) and
-     * Confirmed-Error ({@code A2}) with their invokeID, everything else as {@code OTHER}.
+     * Classifies an upstream PDU without decoding it: Confirmed-Response ({@code A1}) with its
+     * invokeID and service tag, Confirmed-Error ({@code A2}) with its invokeID, Reject ({@code A4})
+     * with its originalInvokeID, everything else as {@code OTHER}.
      */
     public static UpstreamHeader peekUpstream(byte[] bytes) {
         if (bytes.length > 0) {
             int tag = bytes[0] & 0xFF;
             if (tag == TAG_CONFIRMED_RESPONSE) {
-                return new UpstreamHeader(
-                        UpstreamKind.CONFIRMED_RESPONSE, looseInvokeId(bytes, tag));
+                RawInvokeId id = rawInvokeId(bytes, tag);
+                OptionalInt service =
+                        id.value().isPresent()
+                                ? contextTagNumber(bytes, id.end())
+                                : OptionalInt.empty();
+                return new UpstreamHeader(UpstreamKind.CONFIRMED_RESPONSE, id.value(), service);
             }
             if (tag == TAG_CONFIRMED_ERROR) {
-                return new UpstreamHeader(UpstreamKind.CONFIRMED_ERROR, looseInvokeId(bytes, tag));
+                return new UpstreamHeader(
+                        UpstreamKind.CONFIRMED_ERROR,
+                        rawInvokeId(bytes, tag).value(),
+                        OptionalInt.empty());
+            }
+            if (tag == TAG_REJECT) {
+                return new UpstreamHeader(
+                        UpstreamKind.REJECT, rejectInvokeId(bytes), OptionalInt.empty());
             }
         }
-        return new UpstreamHeader(UpstreamKind.OTHER, OptionalLong.empty());
+        return new UpstreamHeader(UpstreamKind.OTHER, OptionalLong.empty(), OptionalInt.empty());
+    }
+
+    /** originalInvokeID ({@code [0] IMPLICIT Unsigned32}, optional) of a Reject PDU. */
+    private static OptionalLong rejectInvokeId(byte[] b) {
+        try {
+            if (b.length < 2) {
+                return OptionalLong.empty();
+            }
+            int i = 1 + ((b[1] & 0x80) != 0 ? 1 + (b[1] & 0x7F) : 1);
+            return field(b, i, 0x80).value();
+        } catch (RuntimeException e) {
+            return OptionalLong.empty();
+        }
+    }
+
+    /** Tag number of a context-specific tag at {@code at} (short or long form). */
+    private static OptionalInt contextTagNumber(byte[] b, int at) {
+        if (at < 0 || at >= b.length || (b[at] & 0xC0) != 0x80) {
+            return OptionalInt.empty();
+        }
+        int number = b[at] & 0x1F;
+        if (number != 0x1F) {
+            return OptionalInt.of(number);
+        }
+        number = 0;
+        for (int i = at + 1; i < b.length && i < at + 4; i++) {
+            number = (number << 7) | (b[i] & 0x7F);
+            if ((b[i] & 0x80) == 0) {
+                return OptionalInt.of(number);
+            }
+        }
+        return OptionalInt.empty();
     }
 
     /** Decodes a GetNameList response; empty if {@code bytes} is not exactly one. */
@@ -543,16 +919,21 @@ public final class MmsCodec {
         if (response == null) {
             return Optional.empty();
         }
+        OptionalLong invokeId = unsigned32(pdu.getConfirmedResponsePDU().getInvokeID().value);
+        if (invokeId.isEmpty()) {
+            return Optional.empty();
+        }
         List<String> names = new ArrayList<>();
         if (response.getListOfIdentifier() != null) {
             for (Identifier id : response.getListOfIdentifier().getIdentifier()) {
-                names.add(id.toString());
+                // Kept as received; names with characters outside the Identifier set are hidden
+                // by MmsReadPolicy (MmsReferenceMapper does not parse them).
+                names.add(new String(id.value, StandardCharsets.ISO_8859_1));
             }
         }
-        boolean more = response.getMoreFollows() != null && response.getMoreFollows().value;
-        return Optional.of(
-                new NameListResponse(
-                        pdu.getConfirmedResponsePDU().getInvokeID().longValue(), names, more));
+        // moreFollows is "BOOLEAN DEFAULT TRUE" (ISO 9506-2): absent means more follow.
+        boolean more = response.getMoreFollows() == null || response.getMoreFollows().value;
+        return Optional.of(new NameListResponse(invokeId.getAsLong(), names, more));
     }
 
     /**
@@ -571,7 +952,11 @@ public final class MmsCodec {
         if (response == null) {
             return Optional.empty();
         }
-        return Optional.of(defs(response.getListOfVariable()));
+        try {
+            return Optional.of(defs(response.getListOfVariable()));
+        } catch (MalformedException e) {
+            return Optional.empty(); // member name outside the Identifier character set
+        }
     }
 
     private static MMSpdu decodeStrict(byte[] bytes) {
@@ -579,7 +964,7 @@ public final class MmsCodec {
         try {
             ByteArrayInputStream in = new ByteArrayInputStream(bytes);
             pdu.decode(in, null);
-            if (in.available() != 0 || !Arrays.equals(encodeToBytes(pdu), bytes)) {
+            if (in.available() != 0 || !sameExceptBooleanTrue(bytes, encodeToBytes(pdu))) {
                 return null;
             }
             return pdu;
@@ -662,6 +1047,20 @@ public final class MmsCodec {
     /** Like {@link #serviceErrorDenied} but with {@code object-non-existent}. */
     public static byte[] serviceErrorNonExistent(long invokeId, String description) {
         return serviceErrorAccess(invokeId, SERVICE_ERROR_ACCESS_OBJECT_NON_EXISTENT, description);
+    }
+
+    /**
+     * Reject PDU for a Confirmed-Request whose invokeID cannot be echoed (not an Unsigned32):
+     * {@code confirmed-requestPDU invalid-invokeID}, without originalInvokeID.
+     */
+    public static byte[] rejectInvalidInvokeId() {
+        RejectPDU.RejectReason reason = new RejectPDU.RejectReason();
+        reason.setConfirmedRequestPDU(new BerInteger(REJECT_INVALID_INVOKE_ID));
+        RejectPDU reject = new RejectPDU();
+        reject.setRejectReason(reason);
+        MMSpdu pdu = new MMSpdu();
+        pdu.setRejectPDU(reject);
+        return encodeUnchecked(pdu);
     }
 
     /** GetNameList-Response with the given names. */

@@ -74,4 +74,16 @@ class MmsReadPolicyTest {
         assertThat(p.isHidden(LD, "XCBR1$$Pos")).isTrue();
         assertThat(p.isHidden(LD, "")).isTrue();
     }
+
+    @Test
+    void onlyExactSystemLogicalNodesAreAlwaysVisible() {
+        MmsReadPolicy p = MmsReadPolicy.from(rules("DENY"));
+        for (String ln : new String[] {"LLN0", "lln0", "LPHD", "LPHD1", "lphd12"}) {
+            assertThat(p.isLnHidden(LD, ln)).as(ln).isFalse();
+        }
+        for (String ln :
+                new String[] {"LLN0MMXU1", "LLN01", "XLLN0", "LPHD1MMXU1", "LPHDX", "MYLPHD1"}) {
+            assertThat(p.isLnHidden(LD, ln)).as(ln).isTrue();
+        }
+    }
 }

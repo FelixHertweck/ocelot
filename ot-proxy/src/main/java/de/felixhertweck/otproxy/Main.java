@@ -8,11 +8,15 @@ import java.util.concurrent.CountDownLatch;
 
 import de.felixhertweck.otproxy.config.ConfigLoader;
 import de.felixhertweck.otproxy.config.ProxyConfig;
+import de.felixhertweck.otproxy.core.model.RuleResult;
+import de.felixhertweck.otproxy.core.model.WriteRequest;
 import de.felixhertweck.otproxy.core.pipeline.RequestHandler;
 import de.felixhertweck.otproxy.core.pipeline.RequestPipeline;
 import de.felixhertweck.otproxy.core.rules.RuleEngine;
+import de.felixhertweck.otproxy.core.rules.ValueRangeRule;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsPassthroughProxy;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsRequestInspector;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsSessionLimits;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.UpstreamAcseParameters;
 import de.felixhertweck.otproxy.protocol.modbus.ModbusTcpListener;
 import de.felixhertweck.otproxy.protocol.modbus.ModbusTcpUpstream;
@@ -42,17 +46,32 @@ public class Main {
         RequestHandler violationLogger =
                 (req, result) -> {
                     if (!result.allowed()) {
-                        log.warn(
-                                "VIOLATION protocol={} target={} value={} ip={} reason={}",
-                                req.protocol(),
-                                req.target(),
-                                req.value(),
-                                req.sourceIp(),
-                                result.reason());
+                        log.warn(violationMessage(req, result));
                     }
                 };
 
         return new RequestPipeline(ruleEngine, List.of(violationLogger));
+    }
+
+    /**
+     * The VIOLATION log line. Integral values are printed without a fractional part (as before
+     * {@code WriteRequest.value} became a double); requests without a value (NaN, e.g. an IEC 61850
+     * Select or Cancel) have no {@code value=} field.
+     */
+    static String violationMessage(WriteRequest req, RuleResult result) {
+        StringBuilder sb =
+                new StringBuilder("VIOLATION protocol=")
+                        .append(req.protocol())
+                        .append(" target=")
+                        .append(req.target());
+        if (!Double.isNaN(req.value())) {
+            sb.append(" value=").append(ValueRangeRule.format(req.value()));
+        }
+        return sb.append(" ip=")
+                .append(req.sourceIp())
+                .append(" reason=")
+                .append(result.reason())
+                .toString();
     }
 
     private static void startModbus(ProxyConfig config, RequestPipeline pipeline)
@@ -82,7 +101,8 @@ public class Main {
                 config.getProxy().getUpstream().getHost(),
                 config.getProxy().getUpstream().getPort(),
                 new MmsRequestInspector(pipeline, config.getRules()),
-                UpstreamAcseParameters.from(config.getProxy().getUpstream()));
+                UpstreamAcseParameters.from(config.getProxy().getUpstream()),
+                MmsSessionLimits.from(config.getProxy().getListen()));
     }
 
     private static void startIec61850(ProxyConfig config, RequestPipeline pipeline)

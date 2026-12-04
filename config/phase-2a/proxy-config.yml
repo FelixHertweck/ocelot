@@ -30,6 +30,10 @@ proxy:
   listen:
     host: 0.0.0.0
     port: 102               # MMS port the proxy binds to
+    # Session limits (defaults shown): each client holds its own IED association.
+    max_sessions: 8            # concurrent sessions in total
+    max_sessions_per_ip: 4     # concurrent sessions per client IP
+    idle_timeout_seconds: 600  # close sessions without traffic in either direction (0 = off)
   upstream:
     # Address of the physical SIPROTEC 5 as reachable from the ot-proxy VM. MUST be set before
     # deploying Phase 2a — "protection-relay" is the Phase 2b simulator's Docker service name and

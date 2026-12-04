@@ -60,11 +60,14 @@ public final class MmsReferenceMapper {
     }
 
     /**
-     * Parses a domain-specific MMS name. Returns empty if the domain or item id is empty or any
+     * Parses a domain-specific MMS name. Returns empty if the domain or item id is empty, contains
+     * a character outside the ISO 9506 Identifier set {@code [A-Za-z0-9_$]} (e.g. NUL), or any
      * {@code $}-separated component is empty (e.g. {@code LN$$DO}).
      */
     public static Optional<MmsReference> fromMms(String domainId, String itemId) {
-        if (domainId == null || domainId.isEmpty() || itemId == null || itemId.isEmpty()) {
+        if (!MmsCodec.isValidIdentifier(domainId)
+                || domainId.indexOf('$') >= 0
+                || !MmsCodec.isValidIdentifier(itemId)) {
             return Optional.empty();
         }
         String[] parts = itemId.split("\\$", -1);

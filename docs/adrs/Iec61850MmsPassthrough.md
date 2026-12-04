@@ -121,8 +121,11 @@ therefore deny-by-default.
 - Downstream clients see the **real** device: real `ctlModel`, SBOw, `operTm`, CommandTermination,
   `LastApplError`, real reports.
 - The parity assumption "simulator (`ctlModel` 2) looks the same as the physical IED through the
-  proxy" no longer holds. Whether `protection-relay-simulator` moves to `ctlModel` 4 is a separate
-  decision (open).
+  proxy" no longer holds. Decided: `protection-relay-simulator` stays at `ctlModel` 2. Its
+  `iec61850bean` `ServerSap` cannot serve `ctlModel` 3/4 (no SBOw, Cancel or CommandTermination),
+  and the proxy needs no setting for it: the IED's own `ctlModel` applies.
+- Identify is forwarded unchanged, so clients see the real vendor, model and revision of the IED.
+  This is accepted (decided): the proxy is transparent, not a disguise.
 - Test limitation: the fake IED in tests is an `iec61850bean` `ServerSap`, which supports only
   `ctlModel` 1/2. Enhanced-security (`ctlModel` 4) pass-through is covered by inspector unit tests
   on encoded PDUs and must be validated manually against the physical SIPROTEC (or a libiec61850
@@ -181,18 +184,50 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
   counts as decoded if re-encoding the object tree yields the received bytes; everything else is
   `Undecodable` and denied. The pom declares `asn1bean` 1.12.0 explicitly (iec61850bean pulls it in
   runtime-only).
+- Single tolerated difference (review fix, interop with libiec61850/DER encoders): the content
+  octet of a BOOLEAN that is non-zero on the wire and `01` in the re-encoding (`BerBoolean`
+  decodes any non-zero octet as true). The original is walked as a BER TLV tree; a difference is
+  accepted only at the content octet of a primitive, one-octet-length TLV with one of the MMS
+  BOOLEAN tags (`80`, `81`, `83`, `8C`); every other octet must be equal. The other types using
+  those tags re-encode one-octet content unchanged, so nothing else can hide behind it. The
+  original bytes are forwarded.
+- Every MMS Identifier in a request (domain, item, data set names, `continueAfter`,
+  DeleteNamedVariableList `domainName`) must match `[A-Za-z0-9_$]+` (ISO 9506 character set);
+  otherwise the request is undecodable and denied. `MmsReferenceMapper.fromMms` applies the same
+  check, so IED names outside the set are treated as hidden. Reason: a C-based IED stops at NUL,
+  so `XCBR1$CO$Pos$SBO\0` or `LLN0\0$ST$Mod` would be judged differently by proxy and IED.
+- invokeIDs are Unsigned32 in one canonical representation in both directions: a request is only
+  decoded if its invokeID is in `0..2^32-1` (minimal BER; `02 01 FF` is -1, not 255); otherwise
+  it is answered with a Reject (`confirmed-requestPDU invalid-invokeID`, no originalInvokeID) and
+  never forwarded. Upstream invokeIDs are read with the same rule; a non-canonical one matches no
+  request. Unsigned values that reach the policy are checked the same way: Data `unsigned` must be
+  in `0..2^32-1` (`86 01 FF` is -1 in BER but 255 for the IED) and Data `integer` at most 64 bit,
+  else the ctlVal counts as undecodable; GetNameList objectClass and DeleteNamedVariableList scope
+  outside `0..2^31-1` become "unknown" and are denied.
 - `WriteRequest.value` is a `double`; Modbus behaviour is unchanged. Rate limiting for multi-item
   writes needed a new `RuleEngine.Check.RATE_LIMIT_ONLY` and `RequestPipeline.processRateLimit`.
+  `FULL` and `RATE_LIMIT_ONLY` share one `RateLimitRule` instance (review fix: two instances had
+  independent windows, so mixing the modes doubled the limit). The VIOLATION log prints integral
+  values without `.0` and omits `value=` for valueless requests (NaN: Select, Cancel).
 - Downstream peer IP is read reflectively from the private `tConnection.socket` of
   `AcseAssociation` (pinned 1.9.0); `"unknown"` if that fails.
 - `MmsPduInterceptor.forSession(peer)` gives per-session state; `onUpstreamPdu` got a three-argument
   variant with a sink towards the IED (needed for the proxy's own GetNameList continuation).
 
 **Control policy (3.1)**
-- FC and control attribute names (`CO`, `SBO`, `Oper`, `SBOw`, `Cancel`, `BR`, `RP`) and Logical
-  Node/Logical Device names in the read policy are compared case-insensitively. Rule-key lookup stays
-  case-sensitive (a mismatching key is simply not configured: default deny). Any read below
-  `LN$CO$DO$SBO` (any depth) is a Select.
+- FC and control attribute names (`CO`, `SBO`, `Oper`, `SBOw`, `Cancel`, `BR`, `RP`, `DatSet`)
+  and Logical Node/Logical Device names in the read policy are compared case-insensitively. Rule
+  keys are resolved case-insensitively to the configured spelling before the rule engine is called
+  (review fix: under `default_action.write: ALLOW`, `xcbr1$CO$pos$Oper` used to miss the rule of
+  `XCBR1.Pos`); on references that differ only in case the first one wins. Modbus is unaffected.
+- The only permitted read in FC `CO` is exactly `LN$CO$DO$SBO` (a Select, judged by
+  `allow_write`). Every other CO read is denied: structural reads (`LN$CO`, `LN$CO$DO`), reads of
+  `Oper`/`SBOw`/`Cancel`, anything below `SBO`, and sub-data-object paths
+  (`LN$CO$SDO$DO$SBO`, which would select on the IED but have no rule key). The CO check runs
+  before Logical Node hiding, so a write-only object (`allow_write` without `allow_read`, LN
+  hidden) can be selected; a denied Select in a hidden LN answers `object-non-existent` so that it
+  does not reveal the LN. Writes never reach a control through an SDO path either (only
+  `LN$CO$DO$Oper|SBOw|Cancel` are control writes).
 - Multi-item writes are evaluated in two passes: whitelist/value range for every item first, the
   write rate limit for the Oper items only if all passed. Items counted in the second pass before a
   later one is rate-limited stay counted (no rollback).
@@ -212,23 +247,58 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
   (semantics of the removed `Iec61850ModelFilter`, minus its fail-open fallback).
 - GetNameList (variables and data sets of a domain) is filtered; the logical device list is not.
   Other GetNameList forms (VMD/AA scope for variables, journals, other classes) are denied when any
-  filtering is configured. A filtered page that becomes empty while `moreFollows` is set is
+  filtering is configured. `moreFollows` is `DEFAULT TRUE`: an absent field counts as true, and a
+  re-encoded page always carries it explicitly.
+- Always-visible system Logical Nodes are exactly `LLN0` and `LPHD` + optional digits (review fix:
+  a prefix match made e.g. `LLN0MMXU1` visible). A filtered page that becomes empty while `moreFollows` is set is
   continued by the proxy itself (same invokeID, `continueAfter` = last IED name); otherwise
   `continueAfter` of the client stays valid because it is a name the client saw.
 - Data sets with hidden or unreadable members are answered with an `object-non-existent` error
   instead of being filtered: a silently shortened member list would misalign report values.
   Consequence: `iec61850bean`'s `retrieveModel()` fails against an IED with such a data set.
-- Reading a data set by name (Read via `variableListName`) stays denied; DefineNamedVariableList
-  members must be readable.
-- Correlation state (invokeID to request info) lives in a `ConcurrentHashMap` per session, filled by
-  the downstream pump thread before the request is forwarded, removed by the upstream pump thread on
-  response/error, capped at 1024 entries. A request reusing an invokeID that is still outstanding
-  is refused (review fix: otherwise a client could send GetNameList and a second request with the
-  same invokeID, dropping the correlation entry so the IED's name list reached it unfiltered). A
-  GetNameList continuation replaces the entry atomically instead of removing and re-adding it.
+- Reading a data set by name (Read via `variableListName`) stays denied.
+- DefineNamedVariableList (with `allow_dynamic_datasets`): every member must pass exactly the
+  check of a Read of that item (no whole-LN/structural member, visible LN, readable FC), and FC
+  `CO` members are denied altogether (stricter than Read: a member is read on every report/GI, so
+  even an `SBO` member would select outside the control rules). The list name must be
+  domain-specific in a visible LN or association-specific. DeleteNamedVariableList: only scope
+  `specific` (or absent) with at least one name, each domain-specific in a visible LN or
+  association-specific; the "delete all" scopes (aa-specific, domain, vmd) and `domainName` are
+  denied, as they would delete lists the client cannot see or name.
+- With `allow_reports` and active read filtering (`MmsReadPolicy.filters()`), writes that set an
+  RCB's data set are denied: `…$BR|RP$<rcb>$DatSet` and writes of the whole RCB structure (which
+  contains `DatSet`). Otherwise a client could point an RCB at a data set with hidden members.
+  Other RCB attributes (`RptEna`, `TrgOps`, `IntgPd`, `GI`, …) stay allowed.
+- Correlation state lives in a `ConcurrentHashMap` per session and holds **every** forwarded
+  confirmed request (invokeID to service, filter kind, request bytes), filled by the downstream
+  pump thread before the request is forwarded, removed by the upstream pump thread on response,
+  error or an upstream Reject carrying the originalInvokeID (the Reject is still forwarded). At
+  most 1024 requests may be outstanding; further requests are denied. A request reusing an
+  outstanding invokeID is refused (review fix: formerly only GetNameList/data set requests were
+  tracked, so a Read with invokeID 7 followed by GetNameList 7 let the Read response consume the
+  name-list entry and the real name list reach the client unfiltered). A response must carry the
+  service of its request (context tag of ConfirmedServiceResponse); on a mismatch the entry is
+  consumed and the client gets a ConfirmedError instead (chosen over closing the session: the
+  correlation stays sound because duplicates are impossible, and no data is forwarded). A
+  response without an outstanding request, or without a valid invokeID, is dropped. A GetNameList
+  continuation replaces the entry atomically instead of removing and re-adding it.
 - Known leak (unchanged from section 3.3): pre-configured data sets with hidden members reach the
   client through reports when `allow_reports` is on. GetVariableAccessAttributes on a visible LN
   returns the IED's full type description (also of unreadable FCs); only values are blocked.
+
+**Sessions (review fix)**
+- Each session holds an IED association slot, so `proxy.listen` got `max_sessions` (default 8),
+  `max_sessions_per_ip` (default 4) and `idle_timeout_seconds` (default 600, 0 = off). A slot is
+  reserved for the peer IP before the upstream association is opened; over-cap associations are
+  closed without touching the IED. Peers whose IP cannot be read share the key `unknown`.
+- A watchdog closes sessions without any PDU received from either side for the idle timeout
+  (reports flow IED to client only and count as activity).
+- `MmsSession.close()` never interleaves bytes and never blocks indefinitely: per side, the
+  transport disconnect (COTP DR) is sent only if the send lock can be taken (`tryLock`, so an
+  in-flight send is never waited for), bounded by a guard that closes the raw socket after 1 s;
+  then the socket is closed hard (reflection on the pinned `tConnection.socket`, which also makes
+  a blocked write fail) and `AcseAssociation.close()` releases the transport. Pump threads are
+  published safely; `start()` after `close()` (stop racing with setup) spawns nothing.
 
 **Tests and cleanup (Phase 4)**
 - Removed: `Iec61850ProxyServer`, `RuleEnforcingServerListener`, `Iec61850ControlModelNormalizer`,

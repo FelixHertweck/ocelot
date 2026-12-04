@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import de.felixhertweck.otproxy.config.Iec61850PointRuleConfig;
 import de.felixhertweck.otproxy.config.RulesConfig;
@@ -16,14 +17,16 @@ import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsReferenceMapper.MmsRefe
  *
  * <p>Logical Node visibility applies only when {@code rules.default_action.read} is {@code DENY}:
  * then a Logical Node {@code LD/LN} is visible if an object rule with {@code allow_read: true}
- * names a data object in it ({@code LD/LN.DO}); {@code LLN0*} and {@code LPHD*} are always visible.
- * The FC restriction ({@code rules.iec61850_services.readable_fcs}) is independent of that; FC
- * {@code CO} is never restricted here (control items are governed by the control rules).
+ * names a data object in it ({@code LD/LN.DO}); {@code LLN0} and {@code LPHD[n]} are always
+ * visible. The FC restriction ({@code rules.iec61850_services.readable_fcs}) is independent of
+ * that; FC {@code CO} is never restricted here (control items are governed by the control rules).
  *
  * <p>All name comparisons are case-insensitive: an IED that matches names case-insensitively must
  * not be addressable through a spelling the policy treats differently.
  */
 public final class MmsReadPolicy {
+
+    private static final Pattern SYSTEM_LPHD = Pattern.compile("LPHD[0-9]*");
 
     private final boolean hideLns;
     private final Set<String> visibleLns;
@@ -74,11 +77,19 @@ public final class MmsReadPolicy {
         if (!hideLns) {
             return false;
         }
-        String upper = ln.toUpperCase(Locale.ROOT);
-        if (upper.startsWith("LLN0") || upper.startsWith("LPHD")) {
+        if (isSystemLn(ln)) {
             return false;
         }
         return !visibleLns.contains((domainId + "/" + ln).toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * {@code LLN0} exactly, or {@code LPHD} followed by an optional instance number (any case). A
+     * prefix match would make e.g. {@code LLN0MMXU1} always visible.
+     */
+    static boolean isSystemLn(String ln) {
+        String upper = ln.toUpperCase(Locale.ROOT);
+        return upper.equals("LLN0") || SYSTEM_LPHD.matcher(upper).matches();
     }
 
     /** True if items with this functional constraint may be read ({@code null} and CO: always). */

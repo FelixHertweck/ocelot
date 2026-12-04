@@ -1,13 +1,18 @@
 package de.felixhertweck.otproxy.protocol.iec61850.mms;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.beanit.josistack.AcseAssociation;
@@ -25,6 +30,11 @@ import org.slf4j.LoggerFactory;
  * connectionIndication}) is sent upstream in the ACSE association request; the upstream's MMS
  * Initiate-Response ({@code getAssociateResponseAPdu()}) is used to accept the downstream
  * association. Negotiated parameters therefore come from the real IED.
+ *
+ * <p>Every session holds one of the IED's (scarce) association slots, so sessions are capped in
+ * total and per client IP ({@link MmsSessionLimits}); an over-cap client is refused before any
+ * upstream association is opened. Sessions without any PDU in either direction for the idle timeout
+ * are closed by a watchdog.
  */
 public class MmsPassthroughProxy {
 
@@ -40,11 +50,18 @@ public class MmsPassthroughProxy {
     private final int upstreamPort;
     private final MmsPduInterceptor interceptor;
     private final UpstreamAcseParameters upstreamParameters;
+    private final MmsSessionLimits limits;
 
     private final Set<MmsSession> sessions = ConcurrentHashMap.newKeySet();
     private final AtomicLong sessionCounter = new AtomicLong();
 
+    /** Reserved session slots (including sessions still being set up), guarded by itself. */
+    private final Map<String, Integer> slotsPerIp = new HashMap<>();
+
+    private int slots;
+
     private ServerAcseSap serverSap;
+    private ScheduledExecutorService idleWatchdog;
     private volatile boolean running;
 
     public MmsPassthroughProxy(int bindPort, String upstreamHost, int upstreamPort) {
@@ -73,7 +90,26 @@ public class MmsPassthroughProxy {
             int upstreamPort,
             MmsPduInterceptor interceptor,
             UpstreamAcseParameters upstreamParameters) {
+        this(
+                bindAddress,
+                bindPort,
+                upstreamHost,
+                upstreamPort,
+                interceptor,
+                upstreamParameters,
+                MmsSessionLimits.defaults());
+    }
+
+    public MmsPassthroughProxy(
+            InetAddress bindAddress,
+            int bindPort,
+            String upstreamHost,
+            int upstreamPort,
+            MmsPduInterceptor interceptor,
+            UpstreamAcseParameters upstreamParameters,
+            MmsSessionLimits limits) {
         this.upstreamParameters = upstreamParameters;
+        this.limits = limits;
         this.bindAddress = bindAddress;
         this.bindPort = bindPort;
         this.upstreamHost = upstreamHost;
@@ -93,6 +129,18 @@ public class MmsPassthroughProxy {
             running = false;
             throw e;
         }
+        if (limits.idleTimeoutEnabled()) {
+            long period = Math.clamp(limits.idleTimeout().toMillis() / 4, 50L, 1000L);
+            idleWatchdog =
+                    Executors.newSingleThreadScheduledExecutor(
+                            r -> {
+                                Thread t = new Thread(r, "mms-idle-watchdog-" + bindPort);
+                                t.setDaemon(true);
+                                return t;
+                            });
+            idleWatchdog.scheduleWithFixedDelay(
+                    this::closeIdleSessions, period, period, TimeUnit.MILLISECONDS);
+        }
         log.info(
                 "MMS pass-through proxy listening on port {} -> {}:{}",
                 bindPort,
@@ -106,6 +154,10 @@ public class MmsPassthroughProxy {
         }
         running = false;
         serverSap.stopListening();
+        if (idleWatchdog != null) {
+            idleWatchdog.shutdownNow();
+            idleWatchdog = null;
+        }
         List<MmsSession> snapshot = List.copyOf(sessions);
         for (MmsSession s : snapshot) {
             s.close();
@@ -121,8 +173,60 @@ public class MmsPassthroughProxy {
         return sessions.size();
     }
 
+    /** Closes sessions without any PDU in either direction for the idle timeout. */
+    private void closeIdleSessions() {
+        long limit = limits.idleTimeout().toNanos();
+        for (MmsSession s : sessions) {
+            if (!s.isClosed() && s.idleNanos() >= limit) {
+                log.info(
+                        "MMS session {} ({}) without traffic for {} ms, closing",
+                        s.id(),
+                        s.peerAddress(),
+                        limits.idleTimeout().toMillis());
+                try {
+                    s.close();
+                } catch (RuntimeException e) {
+                    log.warn("Closing idle session {} failed: {}", s.id(), e.toString());
+                }
+            }
+        }
+    }
+
+    /** Reserves a session slot for {@code peer}; false if a cap is reached. */
+    private boolean reserveSlot(String peer) {
+        synchronized (slotsPerIp) {
+            int forPeer = slotsPerIp.getOrDefault(peer, 0);
+            if (slots >= limits.maxSessions() || forPeer >= limits.maxSessionsPerIp()) {
+                return false;
+            }
+            slots++;
+            slotsPerIp.put(peer, forPeer + 1);
+            return true;
+        }
+    }
+
+    private void releaseSlot(String peer) {
+        synchronized (slotsPerIp) {
+            slots--;
+            slotsPerIp.computeIfPresent(peer, (k, v) -> v > 1 ? v - 1 : null);
+        }
+    }
+
     private void handleConnection(AcseAssociation downstream, ByteBuffer initiateRequest) {
         if (!running) {
+            downstream.close();
+            return;
+        }
+        String peer = peerAddress(downstream);
+        // Before anything is opened upstream: an over-cap client must not cost an IED slot.
+        if (!reserveSlot(peer)) {
+            log.warn(
+                    "MMS association from {} refused: session limit reached (max_sessions={},"
+                            + " max_sessions_per_ip={})",
+                    peer,
+                    limits.maxSessions(),
+                    limits.maxSessionsPerIp());
+            // No MMS reject is possible before accept(); dropping the connection aborts it.
             downstream.close();
             return;
         }
@@ -141,8 +245,8 @@ public class MmsPassthroughProxy {
             if (upstream != null) {
                 upstream.disconnect();
             }
-            // No MMS reject is possible before accept(); dropping the connection aborts it.
             downstream.close();
+            releaseSlot(peer);
             return;
         }
 
@@ -150,38 +254,33 @@ public class MmsPassthroughProxy {
         MmsSession session =
                 new MmsSession(
                         id,
+                        peer,
                         downstream,
                         upstream,
-                        interceptor.forSession(peerAddress(downstream)),
-                        sessions::remove);
+                        interceptor.forSession(peer),
+                        s -> {
+                            sessions.remove(s);
+                            releaseSlot(s.peerAddress());
+                        });
         sessions.add(session);
         if (!running) { // stop() raced with setup
             session.close();
             return;
         }
-        log.info("MMS session {} established", id);
-        session.start();
+        log.info("MMS session {} established ({})", id, peer);
+        session.start(); // spawns nothing if a concurrent stop() already closed the session
     }
 
     /**
-     * IP address of the downstream peer. {@code AcseAssociation} exposes neither its transport
-     * connection nor the socket, so the private {@code tConnection} / {@code socket} fields of the
-     * (pinned) iec61850bean 1.9.0 are read reflectively. Returns {@code "unknown"} if that fails.
+     * IP address of the downstream peer (see {@link AcseSockets}). Returns {@code "unknown"} if it
+     * cannot be determined.
      */
     static String peerAddress(AcseAssociation association) {
-        try {
-            Field tConnectionField = AcseAssociation.class.getDeclaredField("tConnection");
-            tConnectionField.setAccessible(true);
-            Object tConnection = tConnectionField.get(association);
-            Field socketField = tConnection.getClass().getDeclaredField("socket");
-            socketField.setAccessible(true);
-            Socket socket = (Socket) socketField.get(tConnection);
-            if (socket.getInetAddress() != null) {
-                return socket.getInetAddress().getHostAddress();
-            }
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            log.warn("Could not determine downstream peer address: {}", e.toString());
+        Optional<Socket> socket = AcseSockets.socket(association);
+        if (socket.isPresent() && socket.get().getInetAddress() != null) {
+            return socket.get().getInetAddress().getHostAddress();
         }
+        log.warn("Could not determine downstream peer address");
         return "unknown";
     }
 

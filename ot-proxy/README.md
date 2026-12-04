@@ -117,6 +117,11 @@ proxy:
   listen:
     host: 0.0.0.0
     port: 10102         # MMS port the proxy listens on
+    # Session limits (IEC 61850 only; shown values are the defaults). Every proxied client holds
+    # its own association to the IED, whose association slots are scarce.
+    max_sessions: 8            # concurrent sessions in total (>= 1)
+    max_sessions_per_ip: 4     # concurrent sessions per client IP (>= 1)
+    idle_timeout_seconds: 600  # close a session without any PDU in either direction (0 = off)
   upstream:
     host: 192.168.1.20  # the real IED
     port: 102
@@ -162,8 +167,13 @@ rules:
 ### How requests are handled
 
 Anything the inspector does not fully understand (unknown service, undecodable or non-canonical
-BER, alternate access, named variable list in a write, ...) is **denied** (fail-closed). Names are
-compared case-insensitively. MMS item `LN$FC$DO[$DA...]` in domain `LD` maps to `LD/LN.DO[.DA...]`
+BER, alternate access, named variable list in a write, ...) is **denied** (fail-closed). The only
+tolerated non-canonical encoding is a BOOLEAN TRUE sent as a non-zero octet other than `01` (e.g.
+`FF` from libiec61850); the original bytes are forwarded. Every MMS identifier (domain, item, data
+set and continuation names) must consist of `[A-Za-z0-9_$]` only, so e.g. a NUL byte that a C-based
+IED would treat as the end of the name is denied. invokeIDs must be canonical Unsigned32 values
+(`0..2^32-1`); other requests are answered with an MMS Reject (`invalid-invokeID`). Names, including
+rule keys, are compared case-insensitively. MMS item `LN$FC$DO[$DA...]` in domain `LD` maps to `LD/LN.DO[.DA...]`
 with functional constraint `FC`; rule keys stay `LD/LN.DO`.
 
 | Request | Policy | Denial answer |
@@ -171,9 +181,9 @@ with functional constraint `FC`; rule keys stay `LD/LN.DO`.
 | Write `LN$CO$DO$Oper` | `allow_write`, `value_range`, write rate limit (applied last, only if every item of the request passed) | Write-Response, `object-access-denied` (3) per item |
 | Write `LN$CO$DO$SBOw` | `allow_write`, `value_range`; not counted in the rate limit | same |
 | Write `LN$CO$DO$Cancel` | `allow_write` only | same |
-| Read `LN$CO$DO$SBO` (Select, any depth below SBO) | `allow_write` only | Read-Response failure 3 |
-| Read of `LN`, `LN$CO`, `LN$CO$DO` (would implicitly Select) | denied | Read-Response failure 3 |
-| Write FC `BR` / `RP` (report control blocks) | `allow_reports`; in a hidden Logical Node always denied | failure 3, or 10 if hidden |
+| Read `LN$CO$DO$SBO` (Select; exactly this path) | `allow_write` only; judged before Logical Node hiding, so write-only objects can be selected | Read-Response failure 3 (10 if the LN is hidden) |
+| Any other read in FC `CO` (`LN$CO`, `LN$CO$DO`, `Oper`/`SBOw`/`Cancel`, below `SBO`, sub-data objects) and reads of a whole `LN` | denied | Read-Response failure 3 (10 if the LN is hidden) |
+| Write FC `BR` / `RP` (report control blocks) | `allow_reports`; in a hidden Logical Node always denied; while reads are filtered, writing `DatSet` or a whole RCB is denied | failure 3, or 10 if hidden |
 | Write to any other FC (SP, SG, SE, CF, DC, ...) | denied | failure 3 |
 | Read of other items | Logical Node visible and FC readable; then read rate limit per data object (or LN) | failure 10 (`object-non-existent`) for hidden/unreadable, 3 for rate limit |
 | Read via named variable list (data set) | denied | ServiceError access 3 |
@@ -182,7 +192,8 @@ with functional constraint `FC`; rule keys stay `LD/LN.DO`.
 | GetVariableAccessAttributes | allowed unless the name is in a hidden LN / unreadable FC | ServiceError access 2 (`object-non-existent`) |
 | GetNamedVariableListAttributes | allowed; a data set with a hidden/unreadable member is replaced by an error | ServiceError access 2 |
 | Identify, Status | allowed | - |
-| Define/DeleteNamedVariableList | `allow_dynamic_datasets` (members of a new list must be readable) | ServiceError access 3 |
+| DefineNamedVariableList | `allow_dynamic_datasets`; every member must pass the same check as a Read of it, FC `CO` members are denied; the list name must be domain-specific in a visible LN or association-specific | ServiceError access 3 |
+| DeleteNamedVariableList | `allow_dynamic_datasets`; only scope `specific` with named lists that pass the same name check ("delete all" scopes are denied) | ServiceError access 3 |
 | FileOpen/Read/Close/Directory | `allow_files` | ServiceError access 3 |
 | FileDelete, journals, everything else | denied | ServiceError access 3 |
 
@@ -191,15 +202,25 @@ IED (reports, `LastApplError`, `CommandTermination`) are forwarded unchanged.
 
 **Read policy.** Logical Node granularity, applied only when `rules.default_action.read` is `DENY`
 (also when `default_action` is a scalar `DENY`, or unset): an object rule with `allow_read: true`
-and reference `LD/LN.DO` makes Logical Node `LD/LN` readable; `LLN0*` and `LPHD*` are always
-visible. `readable_fcs` additionally restricts the functional constraints that may be read (FC `CO`
+and reference `LD/LN.DO` makes Logical Node `LD/LN` readable; `LLN0` and `LPHD[n]` (exact names)
+are always visible. `readable_fcs` additionally restricts the functional constraints that may be read (FC `CO`
 is never restricted by it; control items stay governed by the control rules).
 
 **Response filtering.** GetNameList responses and data set definitions are the only responses the
-proxy modifies. The proxy remembers each such request (per session, `invokeID` to request info,
-removed when the response or error arrives) and re-encodes only responses that actually contain
-hidden names; everything else is forwarded byte-identical. If a filtered page ends up empty while
-the IED reports `moreFollows`, the proxy asks the IED for the next page itself.
+proxy modifies. The proxy remembers every forwarded request (per session, `invokeID` to service
+and filter info, removed when the response, error or a Reject arrives; at most 1024 outstanding,
+further requests are denied) and re-encodes only responses that actually contain hidden names;
+everything else is forwarded byte-identical. A request reusing an outstanding `invokeID` is
+denied; a response whose service does not match its request is replaced by an error; a response
+without an outstanding request is dropped. If a filtered page ends up empty while the IED reports
+`moreFollows` (absent means true), the proxy asks the IED for the next page itself.
+
+**Sessions.** Each client association gets its own upstream association. Associations beyond
+`max_sessions` or `max_sessions_per_ip` are refused (connection closed) before anything is opened
+towards the IED; set `max_sessions` below the IED's association limit to keep a slot free, e.g.
+for engineering access. Sessions without any PDU in either direction for `idle_timeout_seconds`
+are closed on both sides (IED-to-client traffic such as reports counts as activity). Clients that
+rely only on rare data-change reports without an integrity period may need a longer timeout.
 
 ### IEC 61850 limitations
 
@@ -214,14 +235,15 @@ the IED reports `moreFollows`, the proxy asks the IED for the next page itself.
   covering all Logical Nodes); grant `allow_read` on every Logical Node the data sets reference, or
   use a client that tolerates the error.
 - **Reading data sets by name is denied** (members are not known to the proxy at request time).
-- **Case-mismatched rule keys** (a data object spelled in another case) match no rule and fall to
-  the default action.
+- **Sub-data objects in FC CO** (`LN$CO$SDO$DO$SBO`) cannot be addressed by a rule key and are
+  denied (Select and Operate).
 - **Enhanced security (`ctlModel` 3/4)** is covered only by inspector unit tests on encoded PDUs.
   The `iec61850bean` fake IED used in the integration tests supports only `ctlModel` 1/2; validate
   against the physical SIPROTEC (or a libiec61850 server) manually.
 - **Deny actions collapse to `REJECT`**: `SILENT_DROP` / `DISCONNECT` are not applied for IEC; every
   denial is answered with an MMS error.
-- **One upstream association per client.** The IED's own association limit applies.
+- **One upstream association per client.** The IED's own association limit applies; see the
+  session limits above. Peers whose IP cannot be determined share one per-IP budget (`unknown`).
 - **Read rate limits** (`read:`) count per read item against the data object (or LN if the item
   names none). Budget is consumed only after all other checks of the request passed; items counted
   before a rate-limit denial of a later item in the same request stay counted. The same holds for

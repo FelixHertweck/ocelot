@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsSessionLimits;
 import org.junit.jupiter.api.Test;
 
 class ConfigLoaderTest {
@@ -322,6 +323,44 @@ class ConfigLoaderTest {
         assertThat(upstream.getApTitleCalling()).isEqualTo("1.1.999.2");
         assertThat(upstream.getAeQualifierCalled()).isEqualTo(7);
         assertThat(upstream.getAeQualifierCalling()).isEqualTo(8);
+    }
+
+    @Test
+    void sessionLimitsDefaultToDocumentedValues() {
+        ListenConfig listen = load(IEC_YAML).getProxy().getListen();
+        assertThat(listen.getMaxSessions()).isEqualTo(8);
+        assertThat(listen.getMaxSessionsPerIp()).isEqualTo(4);
+        assertThat(listen.getIdleTimeoutSeconds()).isEqualTo(600);
+    }
+
+    @Test
+    void parsesSessionLimits() {
+        ListenConfig listen =
+                load("""
+                protocol: iec61850
+                proxy:
+                  listen:
+                    port: 10102
+                    max_sessions: 3
+                    max_sessions_per_ip: 1
+                    idle_timeout_seconds: 0
+                """)
+                        .getProxy()
+                        .getListen();
+        assertThat(listen.getMaxSessions()).isEqualTo(3);
+        assertThat(listen.getMaxSessionsPerIp()).isEqualTo(1);
+        assertThat(listen.getIdleTimeoutSeconds()).isZero();
+        MmsSessionLimits limits = MmsSessionLimits.from(listen);
+        assertThat(limits.idleTimeoutEnabled()).isFalse();
+        assertThat(limits.maxSessionsPerIp()).isEqualTo(1);
+    }
+
+    @Test
+    void sessionCapsBelowOneAreRejected() {
+        ListenConfig listen = new ListenConfig();
+        listen.setMaxSessionsPerIp(0);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> MmsSessionLimits.from(listen))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private ProxyConfig load(String yaml) {

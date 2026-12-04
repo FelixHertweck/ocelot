@@ -3,11 +3,14 @@ package de.felixhertweck.otproxy.integration;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,6 +29,9 @@ import com.beanit.iec61850bean.ServerSap;
 import com.beanit.iec61850bean.ServiceError;
 import de.felixhertweck.otproxy.protocol.iec61850.NoOpClientEventListener;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsPassthroughProxy;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsPduInterceptor;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsSessionLimits;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.UpstreamAcseParameters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -194,7 +200,158 @@ class MmsPassthroughIntegrationTest {
         assertThat(proxy.sessionCount()).isZero();
     }
 
+    @Test
+    void sessionsOverACapAreRefusedBeforeAnUpstreamAssociationIsOpened() throws Exception {
+        // per-IP cap (all test clients are 127.0.0.1) and global cap
+        for (MmsSessionLimits limits :
+                new MmsSessionLimits[] {
+                    new MmsSessionLimits(5, 1, Duration.ZERO),
+                    new MmsSessionLimits(1, 5, Duration.ZERO)
+                }) {
+            try (CountingRelay relay = new CountingRelay(iedPort)) {
+                int port = findFreePort();
+                MmsPassthroughProxy capped =
+                        new MmsPassthroughProxy(
+                                null,
+                                port,
+                                "127.0.0.1",
+                                relay.port(),
+                                MmsPduInterceptor.PASS_THROUGH,
+                                UpstreamAcseParameters.defaults(),
+                                limits);
+                capped.start();
+                try {
+                    ClientAssociation first = associate(port);
+                    first.retrieveModel();
+                    assertThat(relay.connections()).isEqualTo(1);
+
+                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> associate(port))
+                            .isInstanceOf(IOException.class);
+                    assertThat(relay.connections()).as("no IED slot used").isEqualTo(1);
+                    assertThat(capped.sessionCount()).isEqualTo(1);
+
+                    // closing frees the slot
+                    first.close();
+                    long deadline = System.nanoTime() + 5_000_000_000L;
+                    while (capped.sessionCount() != 0 && System.nanoTime() < deadline) {
+                        Thread.sleep(20);
+                    }
+                    ClientAssociation again = associate(port);
+                    again.retrieveModel();
+                    assertThat(relay.connections()).isEqualTo(2);
+                    again.close();
+                } finally {
+                    capped.stop();
+                }
+            }
+        }
+    }
+
+    @Test
+    void idleSessionsAreClosedWhileTrafficKeepsThemOpen() throws Exception {
+        int port = findFreePort();
+        MmsPassthroughProxy idle =
+                new MmsPassthroughProxy(
+                        null,
+                        port,
+                        "127.0.0.1",
+                        iedPort,
+                        MmsPduInterceptor.PASS_THROUGH,
+                        UpstreamAcseParameters.defaults(),
+                        new MmsSessionLimits(8, 4, Duration.ofMillis(600)));
+        idle.start();
+        try {
+            ClientAssociation association = associate(port);
+            association.retrieveModel();
+            for (int i = 0; i < 8; i++) { // 1.6 s of traffic, well beyond the timeout
+                Thread.sleep(200);
+                association.getAllDataValues();
+            }
+            assertThat(idle.sessionCount()).isEqualTo(1);
+
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (idle.sessionCount() != 0 && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(idle.sessionCount()).isZero();
+            org.assertj.core.api.Assertions.assertThatThrownBy(association::getAllDataValues)
+                    .isInstanceOf(Exception.class);
+            association.close();
+        } finally {
+            idle.stop();
+        }
+    }
+
     // --- Helpers ---
+
+    /** TCP relay in front of the fake IED that counts the connections it forwards. */
+    private static final class CountingRelay implements AutoCloseable {
+        private final ServerSocket server;
+        private final AtomicInteger connections = new AtomicInteger();
+        private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+
+        CountingRelay(int targetPort) throws IOException {
+            server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+            Thread acceptor =
+                    new Thread(
+                            () -> {
+                                try {
+                                    while (true) {
+                                        Socket in = server.accept();
+                                        connections.incrementAndGet();
+                                        Socket out = new Socket("127.0.0.1", targetPort);
+                                        sockets.add(in);
+                                        sockets.add(out);
+                                        pipe(in, out);
+                                        pipe(out, in);
+                                    }
+                                } catch (IOException ignored) {
+                                    // closed
+                                }
+                            },
+                            "relay-accept");
+            acceptor.setDaemon(true);
+            acceptor.start();
+        }
+
+        private static void pipe(Socket from, Socket to) {
+            Thread t =
+                    new Thread(
+                            () -> {
+                                try {
+                                    from.getInputStream().transferTo(to.getOutputStream());
+                                } catch (IOException ignored) {
+                                    // closed
+                                } finally {
+                                    try {
+                                        to.close();
+                                        from.close();
+                                    } catch (IOException ignored) {
+                                        // closed
+                                    }
+                                }
+                            },
+                            "relay-pipe");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        int port() {
+            return server.getLocalPort();
+        }
+
+        int connections() {
+            return connections.get();
+        }
+
+        @Override
+        public void close() throws IOException {
+            server.close();
+            for (Socket s : sockets) {
+                s.close();
+            }
+        }
+    }
 
     private void awaitSessions(int expected) throws InterruptedException {
         long deadline = System.nanoTime() + 5_000_000_000L;

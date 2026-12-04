@@ -37,14 +37,13 @@ public class RuleEngine {
         this.defaultOnViolation =
                 config.getRules() != null ? config.getRules().getDefaultOnViolation() : null;
         this.pointsByKey = indexPoints(config, defaultOnViolation);
-        this.rules =
-                List.of(
-                        new WhitelistRule(),
-                        new ValueRangeRule(),
-                        new RateLimitRule(defaultWriteLimit));
+        // One rate-limit instance for FULL and RATE_LIMIT_ONLY: both must count against the same
+        // sliding windows, or mixing the two modes would double the effective limit.
+        RateLimitRule writeRateLimit = new RateLimitRule(defaultWriteLimit);
+        this.rules = List.of(new WhitelistRule(), new ValueRangeRule(), writeRateLimit);
         this.rulesWithoutRateLimit = List.of(new WhitelistRule(), new ValueRangeRule());
         this.whitelistOnly = List.of(new WhitelistRule());
-        this.rateLimitOnly = List.of(new RateLimitRule(defaultWriteLimit));
+        this.rateLimitOnly = List.of(writeRateLimit);
     }
 
     private static Map<String, PointRuleConfig> indexPoints(
