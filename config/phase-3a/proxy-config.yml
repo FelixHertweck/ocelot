@@ -38,7 +38,7 @@ rules:
       allow_read: true
       allow_write: false
 
-    # Actual control path (ctlModel=4 on-device, normalised to 2 downstream).
+    # Actual control path (ctlModel=4 on-device, passed through unchanged).
     - reference: "SIP1CB1/CSWI1.Pos"
       description: "Switch controller — primary success criterion"
       allow_write: true
