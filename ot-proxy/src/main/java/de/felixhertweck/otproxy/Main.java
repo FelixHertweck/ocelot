@@ -11,8 +11,9 @@ import de.felixhertweck.otproxy.config.ProxyConfig;
 import de.felixhertweck.otproxy.core.pipeline.RequestHandler;
 import de.felixhertweck.otproxy.core.pipeline.RequestPipeline;
 import de.felixhertweck.otproxy.core.rules.RuleEngine;
-import de.felixhertweck.otproxy.protocol.iec61850.Iec61850ProxyServer;
-import de.felixhertweck.otproxy.protocol.iec61850.Iec61850Upstream;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsPassthroughProxy;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsRequestInspector;
+import de.felixhertweck.otproxy.protocol.iec61850.mms.UpstreamAcseParameters;
 import de.felixhertweck.otproxy.protocol.modbus.ModbusTcpListener;
 import de.felixhertweck.otproxy.protocol.modbus.ModbusTcpUpstream;
 import org.slf4j.Logger;
@@ -25,6 +26,17 @@ public class Main {
     public static void main(String[] args) throws Exception {
         ProxyConfig config = loadConfig(args);
 
+        RequestPipeline pipeline = createPipeline(config);
+
+        // Protocol classifier: select the proxy stack to start.
+        if ("iec61850".equalsIgnoreCase(config.getProtocol())) {
+            startIec61850(config, pipeline);
+        } else {
+            startModbus(config, pipeline);
+        }
+    }
+
+    public static RequestPipeline createPipeline(ProxyConfig config) {
         RuleEngine ruleEngine = new RuleEngine(config);
 
         RequestHandler violationLogger =
@@ -40,14 +52,7 @@ public class Main {
                     }
                 };
 
-        RequestPipeline pipeline = new RequestPipeline(ruleEngine, List.of(violationLogger));
-
-        // Protocol classifier: select the proxy stack to start.
-        if ("iec61850".equalsIgnoreCase(config.getProtocol())) {
-            startIec61850(config, pipeline);
-        } else {
-            startModbus(config, pipeline);
-        }
+        return new RequestPipeline(ruleEngine, List.of(violationLogger));
     }
 
     private static void startModbus(ProxyConfig config, RequestPipeline pipeline)
@@ -68,30 +73,31 @@ public class Main {
         listener.start();
     }
 
+    /** Builds the IEC 61850 proxy from the configuration (not yet started). */
+    public static MmsPassthroughProxy createIec61850Proxy(
+            ProxyConfig config, RequestPipeline pipeline) {
+        return new MmsPassthroughProxy(
+                null,
+                config.getProxy().getListen().getPort(),
+                config.getProxy().getUpstream().getHost(),
+                config.getProxy().getUpstream().getPort(),
+                new MmsRequestInspector(pipeline, config.getRules()),
+                UpstreamAcseParameters.from(config.getProxy().getUpstream()));
+    }
+
     private static void startIec61850(ProxyConfig config, RequestPipeline pipeline)
             throws Exception {
-        Iec61850Upstream upstream =
-                new Iec61850Upstream(
-                        config.getProxy().getUpstream().getHost(),
-                        config.getProxy().getUpstream().getPort());
-        upstream.connect();
-
-        Iec61850ProxyServer server =
-                new Iec61850ProxyServer(
-                        config.getProxy().getListen().getPort(),
-                        pipeline,
-                        upstream,
-                        config.getRules());
+        MmsPassthroughProxy proxy = createIec61850Proxy(config, pipeline);
 
         CountDownLatch latch = new CountDownLatch(1);
         Runtime.getRuntime()
                 .addShutdownHook(
                         new Thread(
                                 () -> {
-                                    server.stop();
+                                    proxy.stop();
                                     latch.countDown();
                                 }));
-        server.start();
+        proxy.start();
 
         // startListening returns immediately; block the main thread until shutdown.
         latch.await();

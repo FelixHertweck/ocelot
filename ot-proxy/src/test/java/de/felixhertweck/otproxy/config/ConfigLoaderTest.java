@@ -249,6 +249,81 @@ class ConfigLoaderTest {
         assertThat(defaults.getRead().getOnViolation()).isEqualTo("SILENT_DROP");
     }
 
+    @Test
+    void iecServicesDefaultToTheRestrictiveChoice() {
+        Iec61850ServicesConfig services = load(IEC_YAML).getRules().getIec61850Services();
+        assertThat(services.isAllowReports()).isFalse();
+        assertThat(services.isAllowDynamicDatasets()).isFalse();
+        assertThat(services.isAllowFiles()).isFalse();
+        assertThat(services.getReadableFcs()).isNull();
+        assertThat(load(YAML).getRules().getIec61850Services().isAllowFiles()).isFalse();
+    }
+
+    @Test
+    void parsesIecServicesBlock() {
+        ProxyConfig config =
+                load(
+                        """
+                        protocol: iec61850
+                        rules:
+                          default_action: DENY
+                          iec61850_services:
+                            allow_reports: true
+                            allow_dynamic_datasets: true
+                            allow_files: true
+                            readable_fcs: [ST, MX]
+                        """);
+        Iec61850ServicesConfig services = config.getRules().getIec61850Services();
+        assertThat(services.isAllowReports()).isTrue();
+        assertThat(services.isAllowDynamicDatasets()).isTrue();
+        assertThat(services.isAllowFiles()).isTrue();
+        assertThat(services.getReadableFcs()).containsExactly("ST", "MX");
+    }
+
+    @Test
+    void upstreamAcseParametersDefaultToTheBuiltInValues() {
+        UpstreamConfig upstream = load(IEC_YAML).getProxy().getUpstream();
+        assertThat(upstream.getTselLocal()).isEqualTo("0000");
+        assertThat(upstream.getTselRemote()).isEqualTo("0001");
+        assertThat(upstream.getPselRemote()).isNull();
+        assertThat(upstream.getApTitleCalled()).isNull();
+        assertThat(upstream.getAeQualifierCalled()).isNull();
+    }
+
+    @Test
+    void parsesUpstreamAcseParameters() {
+        UpstreamConfig upstream =
+                load("""
+                protocol: iec61850
+                proxy:
+                  upstream:
+                    host: 10.0.0.5
+                    port: 102
+                    tsel_local: 0002
+                    tsel_remote: "0003"
+                    psel_local: "00000002"
+                    psel_remote: "00000003"
+                    ssel_local: "0002"
+                    ssel_remote: "0003"
+                    ap_title_called: "1.1.999.2.1"
+                    ap_title_calling: "1.1.999.2"
+                    ae_qualifier_called: 7
+                    ae_qualifier_calling: 8
+                """)
+                        .getProxy()
+                        .getUpstream();
+        assertThat(upstream.getTselLocal()).isEqualTo("0002");
+        assertThat(upstream.getTselRemote()).isEqualTo("0003");
+        assertThat(upstream.getPselLocal()).isEqualTo("00000002");
+        assertThat(upstream.getPselRemote()).isEqualTo("00000003");
+        assertThat(upstream.getSselLocal()).isEqualTo("0002");
+        assertThat(upstream.getSselRemote()).isEqualTo("0003");
+        assertThat(upstream.getApTitleCalled()).isEqualTo("1.1.999.2.1");
+        assertThat(upstream.getApTitleCalling()).isEqualTo("1.1.999.2");
+        assertThat(upstream.getAeQualifierCalled()).isEqualTo(7);
+        assertThat(upstream.getAeQualifierCalling()).isEqualTo(8);
+    }
+
     private ProxyConfig load(String yaml) {
         return ConfigLoader.load(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
     }

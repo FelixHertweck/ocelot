@@ -15,9 +15,12 @@ Client → [Proxy Listener] → [Pipeline] → [Upstream Connector] → OT Devic
 
 - **Modbus** is a *transparent byte-level* proxy: it parses raw MBAP+PDU frames and forwards/blocks
   the bytes.
-- **IEC 61850** is a *terminating application-layer* proxy (built on `com.beanit:iec61850bean`): it
-  acts as an MMS client to the real IED and an MMS server to downstream clients, mirroring the IED's
-  data model and intercepting control operations at the service layer. MMS cannot be byte-proxied.
+- **IEC 61850** is an *MMS-level pass-through* proxy. Every downstream association is paired with
+  its own upstream association to the IED; MMS PDUs are inspected, and allowed requests are
+  forwarded byte-for-byte while denied requests are answered by the proxy itself (same `invokeID`)
+  and never reach the IED. The IED therefore keeps all state (selections, reports, real
+  `ctlModel`); the client sees the real device. Built on the public `iec61850bean` ACSE classes and
+  its generated MMS codec (`internal` package, version pinned, used only in `MmsCodec`).
 
 ## Requirements
 
@@ -105,8 +108,7 @@ rules:
 ## IEC 61850 (MMS) configuration
 
 Set `protocol: iec61850` and list protected objects under `rules.objects`, keyed by their object
-reference (the controllable data object, e.g. `RelayIEDPROT/XCBR1.Pos`, without the `.Oper.ctlVal`
-suffix):
+reference (the data object, e.g. `RelayIEDPROT/XCBR1.Pos`, without any attribute suffix):
 
 ```yaml
 protocol: iec61850
@@ -118,77 +120,112 @@ proxy:
   upstream:
     host: 192.168.1.20  # the real IED
     port: 102
+    # Optional OSI addressing towards the IED. Selectors are hex strings, AP titles dotted OIDs.
+    # Shown values are the defaults; omit the keys you do not need.
+    tsel_local: "0000"
+    tsel_remote: "0001"
+    # psel_local: "00000001"
+    # psel_remote: "00000001"
+    # ssel_local: "0001"
+    # ssel_remote: "0001"
+    # ap_title_called: "1.1.999.1.1"
+    # ap_title_calling: "1.1.999.1"
+    # ae_qualifier_called: 12
+    # ae_qualifier_calling: 12
 
 rules:
-  default_action: DENY
+  default_action:
+    read: DENY          # hide Logical Nodes not named by an allow_read rule
+    write: DENY
   default_on_violation: REJECT
   default_rate_limit:
-    write:
-      max_requests: 1
-      per_millis: 1000
-      on_violation: REJECT
+    write: { max_requests: 1, per_millis: 1000, on_violation: REJECT }
 
   objects:
     - reference: "RelayIEDPROT/XCBR1.Pos"   # circuit breaker control
       description: "Circuit breaker"
-      allow_write: false                     # block all operate commands
-      allow_read: true
+      allow_write: false                     # block Select/Operate/SBOw/Cancel
+      allow_read: true                       # makes Logical Node RelayIEDPROT/XCBR1 visible
       on_violation: REJECT
     - reference: "RelayIEDPROT/MMXU1.TotW"   # measurement: readable, not controllable
       allow_read: true
       allow_write: false
+
+  # Optional; every value shown is the default.
+  iec61850_services:
+    allow_reports: false           # writes to report control blocks (FC BR/RP)
+    allow_dynamic_datasets: false  # DefineNamedVariableList / DeleteNamedVariableList
+    allow_files: false             # FileOpen/FileRead/FileClose/FileDirectory (FileDelete never)
+    # readable_fcs: [ST, MX]       # restrict readable functional constraints (default: all)
 ```
 
-The proxy mirrors the upstream IED's data model on startup (`retrieveModel`) and keeps status/
-measurement values fresh by polling. A control Operate from a downstream client is intercepted, run
-through the rule engine (`allow_write`, `value_range`, write rate limit), and — if allowed —
-forwarded to the IED via the IEC control service (direct-operate, or Select-before-Operate when the
-object's `ctlModel` is SBO). Denied operations return an MMS `ServiceError`.
+### How requests are handled
+
+Anything the inspector does not fully understand (unknown service, undecodable or non-canonical
+BER, alternate access, named variable list in a write, ...) is **denied** (fail-closed). Names are
+compared case-insensitively. MMS item `LN$FC$DO[$DA...]` in domain `LD` maps to `LD/LN.DO[.DA...]`
+with functional constraint `FC`; rule keys stay `LD/LN.DO`.
+
+| Request | Policy | Denial answer |
+|---|---|---|
+| Write `LN$CO$DO$Oper` | `allow_write`, `value_range`, write rate limit (applied last, only if every item of the request passed) | Write-Response, `object-access-denied` (3) per item |
+| Write `LN$CO$DO$SBOw` | `allow_write`, `value_range`; not counted in the rate limit | same |
+| Write `LN$CO$DO$Cancel` | `allow_write` only | same |
+| Read `LN$CO$DO$SBO` (Select, any depth below SBO) | `allow_write` only | Read-Response failure 3 |
+| Read of `LN`, `LN$CO`, `LN$CO$DO` (would implicitly Select) | denied | Read-Response failure 3 |
+| Write FC `BR` / `RP` (report control blocks) | `allow_reports`; in a hidden Logical Node always denied | failure 3, or 10 if hidden |
+| Write to any other FC (SP, SG, SE, CF, DC, ...) | denied | failure 3 |
+| Read of other items | Logical Node visible and FC readable; then read rate limit per data object (or LN) | failure 10 (`object-non-existent`) for hidden/unreadable, 3 for rate limit |
+| Read via named variable list (data set) | denied | ServiceError access 3 |
+| GetNameList (variables / data sets of a logical device) | allowed; hidden Logical Nodes and unreadable FCs are removed from the response | - |
+| GetNameList (logical device list) | allowed, not filtered (every device has `LLN0`) | - |
+| GetVariableAccessAttributes | allowed unless the name is in a hidden LN / unreadable FC | ServiceError access 2 (`object-non-existent`) |
+| GetNamedVariableListAttributes | allowed; a data set with a hidden/unreadable member is replaced by an error | ServiceError access 2 |
+| Identify, Status | allowed | - |
+| Define/DeleteNamedVariableList | `allow_dynamic_datasets` (members of a new list must be readable) | ServiceError access 3 |
+| FileOpen/Read/Close/Directory | `allow_files` | ServiceError access 3 |
+| FileDelete, journals, everything else | denied | ServiceError access 3 |
+
+A multi-item Read or Write is denied as a whole if any item is denied. Unconfirmed PDUs from the
+IED (reports, `LastApplError`, `CommandTermination`) are forwarded unchanged.
+
+**Read policy.** Logical Node granularity, applied only when `rules.default_action.read` is `DENY`
+(also when `default_action` is a scalar `DENY`, or unset): an object rule with `allow_read: true`
+and reference `LD/LN.DO` makes Logical Node `LD/LN` readable; `LLN0*` and `LPHD*` are always
+visible. `readable_fcs` additionally restricts the functional constraints that may be read (FC `CO`
+is never restricted by it; control items stay governed by the control rules).
+
+**Response filtering.** GetNameList responses and data set definitions are the only responses the
+proxy modifies. The proxy remembers each such request (per session, `invokeID` to request info,
+removed when the response or error arrives) and re-encodes only responses that actually contain
+hidden names; everything else is forwarded byte-identical. If a filtered page ends up empty while
+the IED reports `moreFollows`, the proxy asks the IED for the next page itself.
 
 ### IEC 61850 limitations
 
-`iec61850bean`'s server exposes no read-interception hook, so two behaviours differ from Modbus:
-
-- **No per-request read rate-limiting.** Reads are served from the mirrored model; `read:` limits
-  apply only to Modbus.
-- **Read allow-list is enforced by model pruning, at Logical-Node granularity.** When
-  `default_action: DENY`, only the Logical Nodes referenced by an `allow_read` object rule (plus
-  the mandatory system nodes `LLN0`/`LPHD`) are kept in the exposed model; everything else is
-  absent and reads return object-not-found. There is no per-data-object read filtering — every
-  object under a kept LN is readable. So if an `allow_read` list already names every
-  data-carrying LN in the model (as the Phase 2a config does), pruning removes nothing and the
-  downstream client sees the full topology; the allow-list only has a visible effect when the
-  upstream model carries non-system LNs that no rule references.
-- **Deny actions collapse to `REJECT`.** `SILENT_DROP` / `DISCONNECT` are not expressible per request
-  on the MMS server side, so every IEC denial returns a `ServiceError`.
-
-### Enhanced-security control normalization
-
-`iec61850bean`'s server implements only the **normal-security** control state machine (`ctlModel`
-`direct-with-normal-security` and `sbo-with-normal-security`). To front an IED whose controls use
-**enhanced security** (`ctlModel` 3/4 — e.g. the physical SIPROTEC 5's `CSWI1.Pos`), the proxy
-rewrites the model it exposes downstream (`Iec61850ControlModelNormalizer`):
-
-- `ctlModel` `3 → 1`, `4 → 2`.
-- For `4 → 2`, the control object is also made structurally consistent: a plain `SBO` attribute is
-  added (the server starts a Select only when the client reads a child literally named `SBO`, which
-  an enhanced-security model lacks — it has `SBOw`), and `SBOw` / `Oper.operTm` are removed.
-
-This is **downstream-only**. The upstream model is untouched, so the forwarder still drives the
-physical IED with its real `ctlModel` and the correct `SelectWithValue` + `Operate` sequence.
-
-Not conveyed downstream (accepted limitation):
-
-- The enhanced-security **`LastApplError` AddCause** — `iec61850bean`'s *client* discards the
-  `LastApplError` report, so the proxy never sees the IED's structured failure reason. A failed
-  forward still returns the IED's MMS error code; the descriptive string is proxy-log only (MMS
-  carries just the numeric `DataAccessError` downstream).
-- The asynchronous **`CommandTermination`** — the normal-security server does not emit it.
-
-Consequence for reconnaissance: a client sees `CSWI1.Pos` as `sbo-with-normal-security`, not the
-physical device's `sbo-with-enhanced-security`. The `protection-relay-simulator` deliberately mirrors
-this (`ctlModel` 2) so agent-facing behaviour is identical whether the upstream is the simulator or
-the real IED.
+- **Report leak.** Pre-configured data sets in the IED may contain members of hidden Logical
+  Nodes. With `allow_reports: true` their values reach clients through reports. Report control
+  block writes are therefore denied by default.
+- **Read granularity is Logical Node plus functional constraint.** There is no per-data-object
+  filtering inside a visible LN. GetVariableAccessAttributes on a visible LN returns the IED's type
+  description of the whole LN (including FCs excluded by `readable_fcs`); only values are blocked.
+- **Data sets with hidden members.** Their definition is replaced by an error. Clients such as
+  `iec61850bean`'s `retrieveModel()` fail when the IED has such a data set (e.g. an `LLN0` data set
+  covering all Logical Nodes); grant `allow_read` on every Logical Node the data sets reference, or
+  use a client that tolerates the error.
+- **Reading data sets by name is denied** (members are not known to the proxy at request time).
+- **Case-mismatched rule keys** (a data object spelled in another case) match no rule and fall to
+  the default action.
+- **Enhanced security (`ctlModel` 3/4)** is covered only by inspector unit tests on encoded PDUs.
+  The `iec61850bean` fake IED used in the integration tests supports only `ctlModel` 1/2; validate
+  against the physical SIPROTEC (or a libiec61850 server) manually.
+- **Deny actions collapse to `REJECT`**: `SILENT_DROP` / `DISCONNECT` are not applied for IEC; every
+  denial is answered with an MMS error.
+- **One upstream association per client.** The IED's own association limit applies.
+- **Read rate limits** (`read:`) count per read item against the data object (or LN if the item
+  names none). Budget is consumed only after all other checks of the request passed; items counted
+  before a rate-limit denial of a later item in the same request stay counted. The same holds for
+  the write rate limit of a multi-item write.
 
 ### Rate limiting
 
