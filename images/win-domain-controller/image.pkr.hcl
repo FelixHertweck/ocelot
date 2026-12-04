@@ -22,8 +22,8 @@ source "openstack" "windows-domain-controller" {
   communicator        = "winrm"
   winrm_username      = "caveadmin"
   winrm_password      = "changeme"
-  networks            = ["39a7e47a-f481-485a-9569-239258173b30"]
-  floating_ip_network = "d118259f-1b00-462a-8293-999e1ddbe43e"
+  networks            = ["set-by-cave-build-images"]
+  floating_ip_network = "set-by-cave-build-images"
   security_groups     = ["open"]
   winrm_timeout = "30m"
 }
