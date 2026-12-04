@@ -17,6 +17,9 @@ public class RuleEngine {
 
     private final ProxyConfig config;
     private final List<Rule> rules;
+    private final List<Rule> rulesWithoutRateLimit;
+    private final List<Rule> whitelistOnly;
+    private final List<Rule> rateLimitOnly;
 
     // Built once so per-request lookups are O(1) instead of scanning the rule list.
     private final Map<String, PointRuleConfig> pointsByKey;
@@ -39,6 +42,9 @@ public class RuleEngine {
                         new WhitelistRule(),
                         new ValueRangeRule(),
                         new RateLimitRule(defaultWriteLimit));
+        this.rulesWithoutRateLimit = List.of(new WhitelistRule(), new ValueRangeRule());
+        this.whitelistOnly = List.of(new WhitelistRule());
+        this.rateLimitOnly = List.of(new RateLimitRule(defaultWriteLimit));
     }
 
     private static Map<String, PointRuleConfig> indexPoints(
@@ -68,7 +74,33 @@ public class RuleEngine {
         return index;
     }
 
+    /** Which write rules apply to a request. */
+    public enum Check {
+        /** Whitelist, value range and write rate limit (every Modbus write, IEC 61850 Operate). */
+        FULL,
+        /** Whitelist and value range; does not consume the write rate limit (IEC 61850 SBOw). */
+        NO_RATE_LIMIT,
+        /** Whitelist ({@code allow_write}) only (IEC 61850 Select and Cancel). */
+        WHITELIST_ONLY,
+        /**
+         * Only the write rate limit. Used after {@link #NO_RATE_LIMIT} has passed for every item of
+         * a multi-item request, so that a denied request does not consume rate-limit budget.
+         */
+        RATE_LIMIT_ONLY
+    }
+
     public RuleResult evaluate(WriteRequest request) {
+        return evaluate(request, Check.FULL);
+    }
+
+    public RuleResult evaluate(WriteRequest request, Check check) {
+        List<Rule> rules =
+                switch (check) {
+                    case FULL -> this.rules;
+                    case NO_RATE_LIMIT -> this.rulesWithoutRateLimit;
+                    case WHITELIST_ONLY -> this.whitelistOnly;
+                    case RATE_LIMIT_ONLY -> this.rateLimitOnly;
+                };
         PointRuleConfig registerConfig = findRegisterConfig(request.target());
 
         if (registerConfig == null) {

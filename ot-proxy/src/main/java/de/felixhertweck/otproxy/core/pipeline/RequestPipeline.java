@@ -18,8 +18,26 @@ public class RequestPipeline {
     }
 
     public RuleResult process(WriteRequest request) {
-        RuleResult result = ruleEngine.evaluate(request);
+        return process(request, RuleEngine.Check.FULL);
+    }
+
+    /** Like {@link #process(WriteRequest)} but applies only the given subset of write rules. */
+    public RuleResult process(WriteRequest request, RuleEngine.Check check) {
+        RuleResult result = ruleEngine.evaluate(request, check);
         handlers.forEach(h -> h.handle(request, result));
+        return result;
+    }
+
+    /**
+     * Applies only the write rate limit, as the second pass of a multi-item request whose items
+     * already passed {@link RuleEngine.Check#NO_RATE_LIMIT}. Handlers are notified only of a
+     * denial, so every request is still reported once as allowed.
+     */
+    public RuleResult processRateLimit(WriteRequest request) {
+        RuleResult result = ruleEngine.evaluate(request, RuleEngine.Check.RATE_LIMIT_ONLY);
+        if (!result.allowed()) {
+            handlers.forEach(h -> h.handle(request, result));
+        }
         return result;
     }
 

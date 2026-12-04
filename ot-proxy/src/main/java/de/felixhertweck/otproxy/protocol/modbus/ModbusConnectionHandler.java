@@ -98,7 +98,7 @@ public class ModbusConnectionHandler implements Runnable {
                             "[BLOCKED] {} register={} value={} reason={}",
                             clientAddr,
                             request.get().target(),
-                            request.get().value(),
+                            (long) request.get().value(),
                             result.reason());
                     handleViolation(frame, result, out);
                     if (result.action() == ViolationAction.DISCONNECT) {

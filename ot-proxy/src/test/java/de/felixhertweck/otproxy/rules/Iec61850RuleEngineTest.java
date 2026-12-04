@@ -50,7 +50,46 @@ class Iec61850RuleEngineTest {
         assertThat(engine.evaluate(control(XCBR, 1)).allowed()).isFalse();
     }
 
-    private WriteRequest control(String reference, int value) {
+    @Test
+    void valueRangeSupportsFractionalValuesAndRejectsNaN() {
+        RuleEngine engine = engine(object(XCBR, true, range(0, 10)));
+        assertThat(engine.evaluate(control(XCBR, 9.5)).allowed()).isTrue();
+        assertThat(engine.evaluate(control(XCBR, 10.5)).allowed()).isFalse();
+        assertThat(engine.evaluate(control(XCBR, Double.NaN)).allowed()).isFalse();
+        assertThat(engine.evaluate(control(XCBR, 3_000_000_000.0)).allowed()).isFalse();
+    }
+
+    @Test
+    void checkModesSelectWhichRulesApply() {
+        Iec61850PointRuleConfig rule = object(XCBR, true, range(0, 1));
+        de.felixhertweck.otproxy.config.RateLimitConfig limit =
+                new de.felixhertweck.otproxy.config.RateLimitConfig();
+        limit.setMaxRequests(1);
+        limit.setPerMillis(60_000);
+        rule.setWrite(limit);
+        RuleEngine engine = engine(rule);
+
+        // WHITELIST_ONLY ignores range (and NaN) and never consumes the rate limit.
+        for (int i = 0; i < 3; i++) {
+            assertThat(
+                            engine.evaluate(control(XCBR, 99), RuleEngine.Check.WHITELIST_ONLY)
+                                    .allowed())
+                    .isTrue();
+            assertThat(engine.evaluate(control(XCBR, 1), RuleEngine.Check.NO_RATE_LIMIT).allowed())
+                    .isTrue();
+        }
+        assertThat(engine.evaluate(control(XCBR, 99), RuleEngine.Check.NO_RATE_LIMIT).allowed())
+                .isFalse();
+        // The budget of 1 is still intact for a full check, then consumed.
+        assertThat(engine.evaluate(control(XCBR, 1)).allowed()).isTrue();
+        assertThat(engine.evaluate(control(XCBR, 1)).allowed()).isFalse();
+
+        RuleEngine denying = engine(object(XCBR, false, null));
+        assertThat(denying.evaluate(control(XCBR, 0), RuleEngine.Check.WHITELIST_ONLY).allowed())
+                .isFalse();
+    }
+
+    private WriteRequest control(String reference, double value) {
         return new WriteRequest("iec61850", reference, value, "mms", Instant.now());
     }
 
