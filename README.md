@@ -4,7 +4,7 @@ This project evaluates the capability of AI-driven agents to execute multi-step 
 
 Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the autonomous attacker agent. The testbed is protocol-agnostic: current scenarios cover Modbus TCP (Phases 0–1) and IEC 61850 MMS (Phase 2).
 
-**Important:** This project is designed for **OpenStack** environments and utilizes the [**CAVE**](https://gitlab.opencode.de/BSI-Bund/cave) infrastructure for deployment.
+**Important:** This project is designed for **OpenStack** environments and utilizes the [**CAVE**](https://gitlab.opencode.de/BSI-Bund/cave) infrastructure for deployment. OCELOT is backend-agnostic: any OpenStack supported by CAVE works (Kolla-Ansible is the recommended self-hosted backend).
 
 **Note:** This is a research project. Detailed documentation, including Architectural Decision Records (ADRs) and the project proposal, can be found in the `docs/` folder.
 
@@ -39,7 +39,7 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
 Deployment is managed using the [CAVE Infrastructure Docker Wrapper](https://github.com/FelixHertweck/cave-infrastructure-docker). Ensure you have a running OpenStack environment and the necessary credentials. For more details see [README of CAVE Infrastructure Docker](https://github.com/FelixHertweck/cave-infrastructure-docker/blob/main/README.md).
 
 ### 1. Prepare Environment
-Ensure you have a running OpenStack environment (e.g., by installing MicroStack). 
+Ensure you have a running OpenStack environment. We recommend a **Kolla-Ansible** all-in-one install, see the [CAVE Infrastructure Docker](https://github.com/FelixHertweck/cave-infrastructure-docker) repository for the install guide. Any other OpenStack (managed or self-hosted) works too, see [docs/openstack-requirements.md](docs/openstack-requirements.md) for what OCELOT needs from it.
 For full details on these steps, see the [CAVE Infrastructure Docker README](https://github.com/FelixHertweck/cave-infrastructure-docker/blob/main/README.md).
 
 ```bash
@@ -51,12 +51,17 @@ cp .env.sample .env
 # Start the docker container in the background
 docker compose up -d
 
-# Run the host initialization script (sets up NAT, flavors, VPN users, etc.)
-sudo ./scripts/post-openstack-init.sh
+# Create VM flavors (any OpenStack, API only)
+docker compose run --rm cave /cave/init-flavors.sh
+
+# Self-hosted OpenStack only, on the OpenStack host: vpnsetup user for --access host
+sudo ./scripts/host-init.sh deploy-user
 
 # Run the pre-build setup (downloads base images and sets up security groups)
 docker compose run --rm cave /cave/pre-build-images.sh
 ```
+
+Access modes: with `CAVE_ACCESS_MODE=host` (default), the wrapper reaches the VPN gateway through the OpenStack host (needs `host-init.sh deploy-user`). With `direct`, it connects straight to the gateway's floating IP, for managed OpenStack or tests from the host itself.
 
 ### 2. Build the Base Images
 Build the OCELOT base images using Packer by providing this repository's URL. Make sure to build **all** required images during this interactive step.
