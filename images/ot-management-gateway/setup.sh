@@ -30,7 +30,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
 
 sudo usermod -aG docker "$USER"
 
-# Set MTU to 1442 for all Docker networks (fixes slow internet in OpenStack environments)
+# Docker MTU 1442: fits common Neutron setups (Geneve, VXLAN, flat)
 sudo tee /etc/docker/daemon.json > /dev/null <<'EOF'
 {
   "mtu": 1442
