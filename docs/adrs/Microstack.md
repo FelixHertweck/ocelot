@@ -1,8 +1,10 @@
 # ADR: Underlying Cloud Infrastructure (MicroStack over DevStack)
 
 **Date:** April 8, 2026  
-**Status:** Accepted  
+**Status:** Superseded by [KollaAnsible.md](KollaAnsible.md)  
 **Context Area:** Cloud Infrastructure, CAVE Framework Deployment, OpenStack
+
+> **Note:** This ADR is superseded. The setup guide below is kept for reference and is **[MicroStack]**-specific; OCELOT itself is backend-agnostic.
 
 ## 1. Context and Problem Statement
 To support our Infrastructure-as-Code (IaC) testbed deployments via the CAVE framework and OpenTofu, we require an underlying local OpenStack environment running on a single-node server. This server must host the attacker VMs, the simulated OT endpoints, and handle the routing to the physical hardware-in-the-loop devices.
