@@ -19,8 +19,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * One downstream client paired with exactly one upstream association. Two pump threads relay MMS
- * PDUs in each direction through an {@link MmsPduInterceptor}. When either side ends, both
- * associations are closed exactly once.
+ * PDUs: the client's PDUs pass through an {@link MmsPduInterceptor}, the IED's are forwarded
+ * unchanged. When either side ends, both associations are closed exactly once.
  *
  * <p>Closing never interleaves bytes with a PDU being sent and never blocks indefinitely: a
  * transport disconnect (COTP DR) is attempted only while holding that side's send lock (tryLock, so
@@ -53,7 +53,6 @@ final class MmsSession {
     private final ReentrantLock downstreamSendLock = new ReentrantLock();
     private final ReentrantLock upstreamSendLock = new ReentrantLock();
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private volatile long lastActivityNanos = System.nanoTime();
 
     /** Guarded by {@code this}; volatile so awaitTermination() sees them without the lock. */
     private volatile Thread downToUp;
@@ -115,15 +114,6 @@ final class MmsSession {
         return peerAddress;
     }
 
-    boolean isClosed() {
-        return closed.get();
-    }
-
-    /** Nanoseconds since the last PDU was received from either side. */
-    long idleNanos() {
-        return System.nanoTime() - lastActivityNanos;
-    }
-
     /** Sends towards the client. All downstream writes go through one lock. */
     void sendDownstream(byte[] pdu) throws IOException {
         send(downstream, downstreamSendLock, pdu);
@@ -170,7 +160,7 @@ final class MmsSession {
                 if (pdu == null) {
                     continue;
                 }
-                interceptor.onUpstreamPdu(pdu, this::sendDownstream, this::sendUpstream);
+                sendDownstream(pdu);
                 if (pdu.length > 0 && (pdu[0] & 0xFF) == TAG_CONCLUDE_RESPONSE) {
                     log.debug("Session {}: conclude response forwarded, ending session", id);
                     return;
@@ -183,17 +173,11 @@ final class MmsSession {
         }
     }
 
-    /**
-     * Returns the next PDU, or null if nothing arrived (timeout or undecodable frame). Every
-     * received PDU counts as activity for the idle timeout; reports flow IED to client only, so
-     * upstream traffic keeps a session alive as well.
-     */
+    /** Returns the next PDU, or null if nothing arrived (timeout or undecodable frame). */
     private byte[] receive(AcseAssociation assoc, ByteBuffer buffer) throws IOException {
         buffer.clear();
         try {
-            byte[] pdu = assoc.receive(buffer);
-            lastActivityNanos = System.nanoTime();
-            return pdu;
+            return assoc.receive(buffer);
         } catch (TimeoutException e) {
             return null; // idle: keep waiting
         } catch (DecodingException e) {

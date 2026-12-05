@@ -18,7 +18,6 @@ import de.felixhertweck.otproxy.core.rules.RuleEngine;
 import de.felixhertweck.otproxy.core.rules.ValueRangeRule;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsPassthroughProxy;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsRequestInspector;
-import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsSessionLimits;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.UpstreamAcseParameters;
 import de.felixhertweck.otproxy.protocol.modbus.ModbusTcpListener;
 import de.felixhertweck.otproxy.protocol.modbus.ModbusTcpUpstream;
@@ -105,7 +104,7 @@ public class Main {
                 config.getProxy().getUpstream().getPort(),
                 new MmsRequestInspector(pipeline, config.getRules()),
                 UpstreamAcseParameters.from(config.getProxy().getUpstream()),
-                MmsSessionLimits.from(config.getProxy().getListen()));
+                config.getProxy().getListen().getMaxSessions());
     }
 
     private static void startIec61850(ProxyConfig config, RequestPipeline pipeline)

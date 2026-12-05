@@ -3,12 +3,11 @@ package de.felixhertweck.otproxy.protocol.iec61850.mms;
 import java.io.IOException;
 
 /**
- * Single hook point through which every MMS PDU passes on its way through the proxy. Later phases
- * implement policy here: forward the PDU unchanged, drop it, or answer locally via the sink towards
- * the sender.
+ * Hook through which every PDU from the client passes on its way to the IED: forward it unchanged,
+ * drop it, or answer locally via the sink towards the client. PDUs from the IED are always
+ * forwarded unchanged and do not pass through here.
  *
- * <p>Calls for one direction are made sequentially from that direction's pump thread. The two
- * directions run on different threads.
+ * <p>Calls are made sequentially from the session's downstream pump thread.
  */
 public interface MmsPduInterceptor {
 
@@ -34,25 +33,5 @@ public interface MmsPduInterceptor {
     default void onDownstreamPdu(byte[] pdu, MmsPduSink toUpstream, MmsPduSink toDownstream)
             throws IOException {
         toUpstream.send(pdu);
-    }
-
-    /**
-     * A PDU arrived from the upstream IED.
-     *
-     * @param pdu raw BER-encoded MMSpdu
-     * @param toDownstream sink towards the client
-     */
-    default void onUpstreamPdu(byte[] pdu, MmsPduSink toDownstream) throws IOException {
-        toDownstream.send(pdu);
-    }
-
-    /**
-     * Like {@link #onUpstreamPdu(byte[], MmsPduSink)} but also gives access to the sink towards the
-     * IED, for interceptors that issue follow-up requests themselves. This is the method the
-     * session calls; the default delegates to the two-argument variant.
-     */
-    default void onUpstreamPdu(byte[] pdu, MmsPduSink toDownstream, MmsPduSink toUpstream)
-            throws IOException {
-        onUpstreamPdu(pdu, toDownstream);
     }
 }

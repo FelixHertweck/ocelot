@@ -4,21 +4,18 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.beanit.josistack.AcseAssociation;
 import com.beanit.josistack.AcseAssociationListener;
 import com.beanit.josistack.ClientAcseSap;
 import com.beanit.josistack.ServerAcseSap;
+import de.felixhertweck.otproxy.config.ListenConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -31,15 +28,11 @@ import org.slf4j.LoggerFactory;
  * Initiate-Response ({@code getAssociateResponseAPdu()}) is used to accept the downstream
  * association. Negotiated parameters therefore come from the real IED.
  *
- * <p>Every session holds one of the IED's (scarce) association slots, so sessions are capped in
- * total and per client IP ({@link MmsSessionLimits}); an over-cap client is refused before any
- * upstream association is opened. Sessions without any PDU in either direction for the idle timeout
- * are closed by a watchdog (off by default).
- *
- * <p>Before a connection becomes a session it is in the handshake (COTP, then ACSE/MMS Initiate),
- * served by josistack. Those connections are bounded by a {@link HandshakeGate} (total and per IP,
- * absolute deadline) and josistack's message timeout, so silent clients cannot pin the transport's
- * connection slots; {@link #stop()} closes them as well.
+ * <p>Every session holds one of the IED's (scarce) association slots, so sessions are capped
+ * ({@code max_sessions}); an over-cap client is refused before any upstream association is opened.
+ * Connections that complete the transport connection but never send the association request are
+ * closed by josistack after {@link #HANDSHAKE_TIMEOUT_MS}; the transport's connection count is
+ * capped at the session cap plus a small headroom.
  */
 public class MmsPassthroughProxy {
 
@@ -49,25 +42,29 @@ public class MmsPassthroughProxy {
     private static final int UPSTREAM_FRAGMENT_TIMEOUT_MS = 10000;
     private static final long STOP_JOIN_MILLIS = 2000;
 
+    /**
+     * How long a connection may take to send the association request (josistack message timeout).
+     */
+    public static final int HANDSHAKE_TIMEOUT_MS = 10_000;
+
+    /** Transport connections allowed beyond {@code max_sessions} (connections still in set-up). */
+    public static final int TRANSPORT_HEADROOM = 4;
+
     private final InetAddress bindAddress;
     private final int bindPort;
     private final String upstreamHost;
     private final int upstreamPort;
     private final MmsPduInterceptor interceptor;
     private final UpstreamAcseParameters upstreamParameters;
-    private final MmsSessionLimits limits;
+    private final int maxSessions;
 
     private final Set<MmsSession> sessions = ConcurrentHashMap.newKeySet();
     private final AtomicLong sessionCounter = new AtomicLong();
 
-    /** Reserved session slots (including sessions still being set up), guarded by itself. */
-    private final Map<String, Integer> slotsPerIp = new HashMap<>();
-
-    private int slots;
+    /** Session slots (including sessions still being set up). */
+    private final Semaphore slots;
 
     private ServerAcseSap serverSap;
-    private volatile HandshakeGate handshakes;
-    private ScheduledExecutorService idleWatchdog;
     private volatile boolean running;
 
     public MmsPassthroughProxy(int bindPort, String upstreamHost, int upstreamPort) {
@@ -86,26 +83,13 @@ public class MmsPassthroughProxy {
                 upstreamHost,
                 upstreamPort,
                 interceptor,
-                UpstreamAcseParameters.defaults());
+                UpstreamAcseParameters.defaults(),
+                new ListenConfig().getMaxSessions());
     }
 
-    public MmsPassthroughProxy(
-            InetAddress bindAddress,
-            int bindPort,
-            String upstreamHost,
-            int upstreamPort,
-            MmsPduInterceptor interceptor,
-            UpstreamAcseParameters upstreamParameters) {
-        this(
-                bindAddress,
-                bindPort,
-                upstreamHost,
-                upstreamPort,
-                interceptor,
-                upstreamParameters,
-                MmsSessionLimits.defaults());
-    }
-
+    /**
+     * @param maxSessions concurrent sessions in total (at least 1)
+     */
     public MmsPassthroughProxy(
             InetAddress bindAddress,
             int bindPort,
@@ -113,9 +97,13 @@ public class MmsPassthroughProxy {
             int upstreamPort,
             MmsPduInterceptor interceptor,
             UpstreamAcseParameters upstreamParameters,
-            MmsSessionLimits limits) {
+            int maxSessions) {
+        if (maxSessions < 1) {
+            throw new IllegalArgumentException("max_sessions must be at least 1");
+        }
         this.upstreamParameters = upstreamParameters;
-        this.limits = limits;
+        this.maxSessions = maxSessions;
+        this.slots = new Semaphore(maxSessions);
         this.bindAddress = bindAddress;
         this.bindPort = bindPort;
         this.upstreamHost = upstreamHost;
@@ -127,38 +115,20 @@ public class MmsPassthroughProxy {
         if (running) {
             return;
         }
-        HandshakeGate gate =
-                new HandshakeGate(
-                        limits.maxHandshakes(),
-                        limits.maxHandshakesPerIp(),
-                        limits.handshakeTimeout());
-        serverSap = new ServerAcseSap(bindPort, 0, bindAddress, new Listener(), gate);
-        // Waiting for the CR and the AARQ is bounded (josistack's default is to wait forever);
-        // handleConnection() resets the timeout to 0 once the association is accepted. The
-        // upstream associations use their own ClientAcseSap timeouts and are unaffected.
-        serverSap.serverTSap.setMessageTimeout(
-                (int) Math.min(Integer.MAX_VALUE, limits.handshakeTimeout().toMillis()));
-        serverSap.serverTSap.setMaxConnections(limits.transportConnectionCap());
-        handshakes = gate;
+        serverSap = new ServerAcseSap(bindPort, 0, bindAddress, new Listener());
+        // Waiting for the CR and the association request is bounded (josistack's defaults are
+        // 60 s for the CR and forever for the association); handleConnection() resets the message
+        // timeout to 0 once the association is accepted. The upstream associations use their own
+        // ClientAcseSap timeouts.
+        serverSap.serverTSap.setMessageTimeout(HANDSHAKE_TIMEOUT_MS);
+        serverSap.serverTSap.setMessageFragmentTimeout(HANDSHAKE_TIMEOUT_MS);
+        serverSap.serverTSap.setMaxConnections(maxSessions + TRANSPORT_HEADROOM);
         running = true;
         try {
             serverSap.startListening();
         } catch (IOException | RuntimeException e) {
             running = false;
-            gate.close();
             throw e;
-        }
-        if (limits.idleTimeoutEnabled()) {
-            long period = Math.clamp(limits.idleTimeout().toMillis() / 4, 50L, 1000L);
-            idleWatchdog =
-                    Executors.newSingleThreadScheduledExecutor(
-                            r -> {
-                                Thread t = new Thread(r, "mms-idle-watchdog-" + bindPort);
-                                t.setDaemon(true);
-                                return t;
-                            });
-            idleWatchdog.scheduleWithFixedDelay(
-                    this::closeIdleSessions, period, period, TimeUnit.MILLISECONDS);
         }
         log.info(
                 "MMS pass-through proxy listening on port {} -> {}:{}",
@@ -173,12 +143,6 @@ public class MmsPassthroughProxy {
         }
         running = false;
         serverSap.stopListening();
-        // josistack leaves accepted connections alone; those still in the handshake are ours.
-        handshakes.close();
-        if (idleWatchdog != null) {
-            idleWatchdog.shutdownNow();
-            idleWatchdog = null;
-        }
         List<MmsSession> snapshot = List.copyOf(sessions);
         for (MmsSession s : snapshot) {
             s.close();
@@ -199,74 +163,18 @@ public class MmsPassthroughProxy {
         return sessions.size();
     }
 
-    /** Number of connections that are still in the handshake. */
-    public int handshakeCount() {
-        HandshakeGate gate = handshakes;
-        return gate != null ? gate.pendingCount() : 0;
-    }
-
-    /** Closes sessions without any PDU in either direction for the idle timeout. */
-    private void closeIdleSessions() {
-        long limit = limits.idleTimeout().toNanos();
-        for (MmsSession s : sessions) {
-            if (!s.isClosed() && s.idleNanos() >= limit) {
-                log.info(
-                        "MMS session {} ({}) without traffic for {} ms, closing",
-                        s.id(),
-                        s.peerAddress(),
-                        limits.idleTimeout().toMillis());
-                try {
-                    s.close();
-                } catch (RuntimeException e) {
-                    log.warn("Closing idle session {} failed: {}", s.id(), e.toString());
-                }
-            }
-        }
-    }
-
-    /** Reserves a session slot for {@code peer}; false if a cap is reached. */
-    private boolean reserveSlot(String peer) {
-        synchronized (slotsPerIp) {
-            int forPeer = slotsPerIp.getOrDefault(peer, 0);
-            if (slots >= limits.maxSessions() || forPeer >= limits.maxSessionsPerIp()) {
-                return false;
-            }
-            slots++;
-            slotsPerIp.put(peer, forPeer + 1);
-            return true;
-        }
-    }
-
-    private void releaseSlot(String peer) {
-        synchronized (slotsPerIp) {
-            slots--;
-            slotsPerIp.computeIfPresent(peer, (k, v) -> v > 1 ? v - 1 : null);
-        }
-    }
-
     private void handleConnection(AcseAssociation downstream, ByteBuffer initiateRequest) {
-        HandshakeGate gate = handshakes;
-        if (!running || gate == null) {
-            downstream.close();
-            return;
-        }
-        // The handshake is over: leave the gate. A connection the gate no longer knows timed out
-        // (or belongs to an earlier start()) and is already being closed; it must not proceed.
-        Optional<Socket> socket = AcseSockets.socket(downstream);
-        if (socket.isEmpty() || !gate.complete(socket.get())) {
-            log.warn("MMS association dropped: handshake timed out or connection not tracked");
+        if (!running) {
             downstream.close();
             return;
         }
         String peer = peerAddress(downstream);
         // Before anything is opened upstream: an over-cap client must not cost an IED slot.
-        if (!reserveSlot(peer)) {
+        if (!slots.tryAcquire()) {
             log.warn(
-                    "MMS association from {} refused: session limit reached (max_sessions={},"
-                            + " max_sessions_per_ip={})",
+                    "MMS association from {} refused: session limit reached (max_sessions={})",
                     peer,
-                    limits.maxSessions(),
-                    limits.maxSessionsPerIp());
+                    maxSessions);
             // No MMS reject is possible before accept(); dropping the connection aborts it.
             downstream.close();
             return;
@@ -287,7 +195,7 @@ public class MmsPassthroughProxy {
                 upstream.disconnect();
             }
             downstream.close();
-            releaseSlot(peer);
+            slots.release();
             return;
         }
 
@@ -301,7 +209,7 @@ public class MmsPassthroughProxy {
                         interceptor.forSession(peer),
                         s -> {
                             sessions.remove(s);
-                            releaseSlot(s.peerAddress());
+                            slots.release();
                         });
         sessions.add(session);
         if (!running) { // stop() raced with setup

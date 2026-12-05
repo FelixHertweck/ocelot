@@ -5,8 +5,6 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -34,15 +32,15 @@ import com.beanit.jositransport.TConnection;
 import de.felixhertweck.otproxy.protocol.iec61850.NoOpClientEventListener;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsPassthroughProxy;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsPduInterceptor;
-import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsSessionLimits;
 import de.felixhertweck.otproxy.protocol.iec61850.mms.UpstreamAcseParameters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Phase 1 spike: the MMS pass-through proxy relays ACSE associations and MMS PDUs between an {@code
- * iec61850bean} client and a fake IED ({@code iec61850bean} ServerSap) without inspecting them.
+ * The MMS pass-through proxy relays ACSE associations and MMS PDUs between an {@code iec61850bean}
+ * client and a fake IED ({@code iec61850bean} ServerSap) without inspecting them, and bounds the
+ * connections it accepts.
  */
 class MmsPassthroughIntegrationTest {
 
@@ -199,207 +197,92 @@ class MmsPassthroughIntegrationTest {
         }
 
         fakeIed.stop();
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> associate(proxyPort))
-                .isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> associate(proxyPort)).isInstanceOf(IOException.class);
         assertThat(proxy.sessionCount()).isZero();
     }
 
     @Test
-    void sessionsOverACapAreRefusedBeforeAnUpstreamAssociationIsOpened() throws Exception {
-        // per-IP cap (all test clients are 127.0.0.1) and global cap
-        for (MmsSessionLimits limits :
-                new MmsSessionLimits[] {
-                    new MmsSessionLimits(5, 1, Duration.ZERO),
-                    new MmsSessionLimits(1, 5, Duration.ZERO)
-                }) {
-            try (CountingRelay relay = new CountingRelay(iedPort)) {
-                int port = findFreePort();
-                MmsPassthroughProxy capped =
-                        new MmsPassthroughProxy(
-                                null,
-                                port,
-                                "127.0.0.1",
-                                relay.port(),
-                                MmsPduInterceptor.PASS_THROUGH,
-                                UpstreamAcseParameters.defaults(),
-                                limits);
-                capped.start();
-                try {
-                    ClientAssociation first = associate(port);
-                    first.retrieveModel();
-                    assertThat(relay.connections()).isEqualTo(1);
+    void sessionsOverTheCapAreRefusedBeforeAnUpstreamAssociationIsOpened() throws Exception {
+        try (CountingRelay relay = new CountingRelay(iedPort)) {
+            int port = findFreePort();
+            MmsPassthroughProxy capped =
+                    new MmsPassthroughProxy(
+                            null,
+                            port,
+                            "127.0.0.1",
+                            relay.port(),
+                            MmsPduInterceptor.PASS_THROUGH,
+                            UpstreamAcseParameters.defaults(),
+                            1);
+            capped.start();
+            try {
+                ClientAssociation first = associate(port);
+                first.retrieveModel();
+                assertThat(relay.connections()).isEqualTo(1);
 
-                    org.assertj.core.api.Assertions.assertThatThrownBy(() -> associate(port))
-                            .isInstanceOf(IOException.class);
-                    assertThat(relay.connections()).as("no IED slot used").isEqualTo(1);
-                    assertThat(capped.sessionCount()).isEqualTo(1);
+                assertThatThrownBy(() -> associate(port)).isInstanceOf(IOException.class);
+                assertThat(relay.connections()).as("no IED slot used").isEqualTo(1);
+                assertThat(capped.sessionCount()).isEqualTo(1);
 
-                    // closing frees the slot
-                    first.close();
-                    long deadline = System.nanoTime() + 5_000_000_000L;
-                    while (capped.sessionCount() != 0 && System.nanoTime() < deadline) {
-                        Thread.sleep(20);
-                    }
-                    ClientAssociation again = associate(port);
-                    again.retrieveModel();
-                    assertThat(relay.connections()).isEqualTo(2);
-                    again.close();
-                } finally {
-                    capped.stop();
+                // closing frees the slot
+                first.close();
+                long deadline = System.nanoTime() + 5_000_000_000L;
+                while (capped.sessionCount() != 0 && System.nanoTime() < deadline) {
+                    Thread.sleep(20);
                 }
+                ClientAssociation again = associate(port);
+                again.retrieveModel();
+                assertThat(relay.connections()).isEqualTo(2);
+                again.close();
+            } finally {
+                capped.stop();
             }
         }
     }
 
     @Test
-    void idleSessionsAreClosedWhileTrafficKeepsThemOpen() throws Exception {
-        int port = findFreePort();
-        MmsPassthroughProxy idle =
-                new MmsPassthroughProxy(
-                        null,
-                        port,
-                        "127.0.0.1",
-                        iedPort,
-                        MmsPduInterceptor.PASS_THROUGH,
-                        UpstreamAcseParameters.defaults(),
-                        new MmsSessionLimits(8, 4, Duration.ofMillis(600)));
-        idle.start();
+    void silentTransportConnectionIsClosedAfterTheTimeoutAndLegitimateClientsStillConnect()
+            throws Exception {
+        // As in the review reproducer: a client completes COTP CR/CC and never sends the AARQ.
+        TConnection stalled =
+                new ClientTSap().connectTo(InetAddress.getLoopbackAddress(), proxyPort);
         try {
-            ClientAssociation association = associate(port);
+            // A legitimate client gets through while the silent one is still connected.
+            ClientAssociation association = associate(proxyPort);
             association.retrieveModel();
-            for (int i = 0; i < 8; i++) { // 1.6 s of traffic, well beyond the timeout
-                Thread.sleep(200);
-                association.getAllDataValues();
-            }
-            assertThat(idle.sessionCount()).isEqualTo(1);
-
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (idle.sessionCount() != 0 && System.nanoTime() < deadline) {
-                Thread.sleep(50);
-            }
-            assertThat(idle.sessionCount()).isZero();
-            org.assertj.core.api.Assertions.assertThatThrownBy(association::getAllDataValues)
-                    .isInstanceOf(Exception.class);
+            assertThat(proxy.sessionCount()).isEqualTo(1);
             association.close();
-        } finally {
-            idle.stop();
-        }
-    }
 
-    @Test
-    void stalledHandshakesAreBoundedAndTimeOutSoClientsAreNotLockedOut() throws Exception {
-        // As in the review reproducer: clients complete COTP CR/CC and never send the AARQ.
-        int port = findFreePort();
-        MmsPassthroughProxy guarded =
-                new MmsPassthroughProxy(
-                        null,
-                        port,
-                        "127.0.0.1",
-                        iedPort,
-                        MmsPduInterceptor.PASS_THROUGH,
-                        UpstreamAcseParameters.defaults(),
-                        new MmsSessionLimits(8, 4, Duration.ZERO, Duration.ofSeconds(2), 16, 4));
-        guarded.start();
-        List<TConnection> stalled = new ArrayList<>();
-        List<Socket> silent = new ArrayList<>();
-        try {
-            int refused = 0;
-            for (int i = 0; i < 40; i++) {
-                try {
-                    stalled.add(new ClientTSap().connectTo(InetAddress.getLoopbackAddress(), port));
-                } catch (IOException e) {
-                    refused++; // over max_handshakes_per_ip: closed right after accept
-                }
-            }
-            // A plain TCP connection that never even sends the CR is not admitted either.
-            assertThatThrownBy(() -> silent.add(silentConnection(port)))
-                    .isInstanceOf(IOException.class);
-            assertThat(stalled).hasSize(4);
-            assertThat(refused).isEqualTo(36);
-            assertThat(guarded.handshakeCount()).isEqualTo(4);
-
-            // After the handshake timeout the stalled connections are closed...
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (guarded.handshakeCount() != 0 && System.nanoTime() < deadline) {
-                Thread.sleep(20);
-            }
-            assertThat(guarded.handshakeCount()).isZero();
-            for (TConnection t : stalled) {
-                assertThatThrownBy(() -> receive(t)).isInstanceOf(IOException.class);
-            }
-            // ...a connection that never sent the CR as well (absolute deadline)...
-            Socket quiet = silentConnection(port);
-            silent.add(quiet);
-            quiet.setSoTimeout(5000);
-            assertThat(quiet.getInputStream().read()).isEqualTo(-1);
-
-            // ...and a legitimate client gets through while the attackers stay connected.
-            ClientAssociation association = associate(port);
-            association.retrieveModel();
-            assertThat(guarded.sessionCount()).isEqualTo(1);
-            association.close();
-        } finally {
-            guarded.stop();
-            for (TConnection t : stalled) {
-                t.close();
-            }
-            for (Socket s : silent) {
-                s.close();
-            }
-        }
-    }
-
-    @Test
-    void stopClosesConnectionsStillInTheHandshake() throws Exception {
-        int port = findFreePort();
-        MmsPassthroughProxy guarded =
-                new MmsPassthroughProxy(
-                        null,
-                        port,
-                        "127.0.0.1",
-                        iedPort,
-                        MmsPduInterceptor.PASS_THROUGH,
-                        UpstreamAcseParameters.defaults(),
-                        new MmsSessionLimits(8, 4, Duration.ZERO, Duration.ofSeconds(60), 16, 4));
-        guarded.start();
-        TConnection stalled = new ClientTSap().connectTo(InetAddress.getLoopbackAddress(), port);
-        try {
-            assertThat(guarded.handshakeCount()).isEqualTo(1);
-            long started = System.nanoTime();
-            guarded.stop();
-            assertThat(guarded.handshakeCount()).isZero();
-            assertThatThrownBy(() -> receive(stalled)).isInstanceOf(IOException.class);
-            assertThat(System.nanoTime() - started).isLessThan(10_000_000_000L);
+            // After the timeout josistack closes the silent connection.
+            long timeout = MmsPassthroughProxy.HANDSHAKE_TIMEOUT_MS + 5000L;
+            stalled.setMessageTimeout((int) timeout);
+            // closed by the proxy, not our own read timeout expiring
+            assertThatThrownBy(() -> stalled.receive(java.nio.ByteBuffer.allocate(1024)))
+                    .isInstanceOf(IOException.class)
+                    .isNotInstanceOf(java.net.SocketTimeoutException.class);
+            assertThat(proxy.sessionCount()).isZero();
         } finally {
             stalled.close();
         }
     }
 
-    // --- Helpers ---
-
-    /** Waits up to 5 s for a TPDU; an IOException (EOF) means the proxy closed the connection. */
-    private static void receive(TConnection connection) throws Exception {
-        connection.setMessageTimeout(5000);
-        connection.receive(java.nio.ByteBuffer.allocate(1024));
-    }
-
-    /** A TCP connection that never sends anything; throws if the proxy closes it at once. */
-    private static Socket silentConnection(int port) throws IOException {
-        Socket socket = new Socket(InetAddress.getLoopbackAddress(), port);
-        socket.setSoTimeout(300);
-        try {
-            if (socket.getInputStream().read() == -1) {
-                socket.close();
-                throw new IOException("closed by the proxy");
+    @Test
+    void plainTcpConnectionWithoutCotpRequestIsClosedAfterTheTimeout() throws Exception {
+        try (Socket silent = new Socket(InetAddress.getLoopbackAddress(), proxyPort)) {
+            silent.setSoTimeout(MmsPassthroughProxy.HANDSHAKE_TIMEOUT_MS + 5000);
+            long start = System.nanoTime();
+            // -1 (EOF) or a reset: the proxy closed it; a SocketTimeoutException would fail here
+            try {
+                assertThat(silent.getInputStream().read()).isEqualTo(-1);
+            } catch (java.net.SocketException reset) {
+                // connection reset by the proxy also counts as closed
             }
-        } catch (java.net.SocketTimeoutException stillOpen) {
-            return socket;
-        } catch (IOException e) {
-            socket.close();
-            throw e;
+            assertThat((System.nanoTime() - start) / 1_000_000)
+                    .isLessThan(MmsPassthroughProxy.HANDSHAKE_TIMEOUT_MS + 5000L);
         }
-        return socket;
     }
+
+    // --- Helpers ---
 
     /** TCP relay in front of the fake IED that counts the connections it forwards. */
     private static final class CountingRelay implements AutoCloseable {

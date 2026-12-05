@@ -44,16 +44,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Phase 3 end to end: configuration (YAML, as the container loads it) to {@link
- * Main#createIec61850Proxy}, in front of a fake IED. Read and service policy are observed with an
- * {@code iec61850bean} client.
+ * End to end: configuration (YAML, as the container loads it) to {@link Main#createIec61850Proxy},
+ * in front of a fake IED. Read and service policy are observed with an {@code iec61850bean} client.
+ * Only requests are checked; what the IED answers is never changed.
  */
 class MmsReadPolicyIntegrationTest {
 
     private static final String LD = "RelayIEDPROT";
-    private static final String XCBR_ST = LD + "/XCBR1.Pos.stVal";
-    private static final String MMXU_TOTW_F = LD + "/MMXU1.TotW.mag.f";
-    private static final String XCBR_CTLMODEL = LD + "/XCBR1.Pos.ctlModel";
 
     private ServerSap fakeIed;
     private int iedPort;
@@ -135,22 +132,35 @@ class MmsReadPolicyIntegrationTest {
             """;
 
     @Test
-    void hiddenLogicalNodeIsAbsentFromRetrievedModelAndVisibleValuesStillWork() throws Exception {
+    void structureIsForwardedUnchangedAndOnlyReadsOfNonReadableLogicalNodesAreDenied()
+            throws Exception {
         start(HIDING_RULES);
         ClientAssociation association = associate(proxyPort);
         try {
+            // GetNameList, GetVariableAccessAttributes and data set attributes: unchanged
             ServerModel model = association.retrieveModel();
-            assertThat(lnNames(model)).containsExactlyInAnyOrder("LLN0", "LPHD1", "XCBR1");
+            assertThat(lnNames(model))
+                    .containsExactlyInAnyOrder("LLN0", "LPHD1", "MMXU1", "XCBR1", "CSWI1");
 
-            association.getAllDataValues();
-            assertThat(model.findModelNode(XCBR_ST, Fc.ST)).isNotNull();
+            // allow_read names XCBR1: readable
+            association.getDataValues((FcModelNode) model.findModelNode(LD + "/XCBR1.Pos", Fc.ST));
+            // MMXU1 is not named: the read is denied locally
+            FcModelNode notReadable =
+                    (FcModelNode) model.findModelNode(LD + "/MMXU1.TotW.mag", Fc.MX);
+            assertThat(notReadable).isNotNull();
+            assertThatThrownBy(() -> association.getDataValues(notReadable))
+                    .isInstanceOfSatisfying(
+                            ServiceError.class,
+                            e ->
+                                    assertThat(e.getErrorCode())
+                                            .isEqualTo(ServiceError.INSTANCE_NOT_AVAILABLE));
         } finally {
             association.close();
         }
     }
 
     @Test
-    void everythingIsVisibleWhenDefaultReadIsAllow() throws Exception {
+    void everythingIsReadableWhenDefaultReadIsAllow() throws Exception {
         start(
                 """
                 rules:
@@ -169,73 +179,31 @@ class MmsReadPolicyIntegrationTest {
     }
 
     @Test
-    void directReadOfHiddenLogicalNodeIsDeniedAsNonExistent() throws Exception {
-        start(HIDING_RULES);
-        // A client that knows the real model (here: fetched directly from the IED).
-        ServerModel fullModel;
-        ClientAssociation direct = associate(iedPort);
-        try {
-            fullModel = direct.retrieveModel();
-        } finally {
-            direct.close();
-        }
-        ClientAssociation association = associate(proxyPort);
-        try {
-            association.setServerModel(fullModel);
-            FcModelNode hidden =
-                    (FcModelNode)
-                            fullModel.findModelNode(MMXU_TOTW_F.replace(".mag.f", ".mag"), Fc.MX);
-            assertThat(hidden).isNotNull();
-            assertThatThrownBy(() -> association.getDataValues(hidden))
-                    .isInstanceOfSatisfying(
-                            ServiceError.class,
-                            e ->
-                                    assertThat(e.getErrorCode())
-                                            .isEqualTo(ServiceError.INSTANCE_NOT_AVAILABLE));
+    void dataSetReadIsAllowedWhenDefaultReadIsAllowAndDeniedWhenItIsDeny() throws Exception {
+        String allow = "rules:\n  default_action:\n    read: ALLOW\n    write: DENY\n";
+        start("/test-relay-rcb.icd", allow);
+        assertThat(readEventsDataSet()).isTrue();
+        tearDown();
 
-            // a visible read on the same association still works
-            FcModelNode visible = (FcModelNode) fullModel.findModelNode(LD + "/XCBR1.Pos", Fc.ST);
-            association.getDataValues(visible);
-        } finally {
-            association.close();
-        }
+        start("/test-relay-rcb.icd", REPORT_RULES.formatted(false));
+        assertThat(readEventsDataSet()).isFalse();
     }
 
-    @Test
-    void readableFcsRestrictReadsToTheListedFunctionalConstraints() throws Exception {
-        start(
-                """
-                rules:
-                  default_action:
-                    read: ALLOW
-                    write: DENY
-                  iec61850_services:
-                    readable_fcs: [ST, MX]
-                """);
-        ServerModel fullModel;
-        ClientAssociation direct = associate(iedPort);
-        try {
-            fullModel = direct.retrieveModel();
-        } finally {
-            direct.close();
-        }
+    /** Reads {@code LLN0.Events} by name; true if every member value was returned. */
+    private boolean readEventsDataSet() throws Exception {
         ClientAssociation association = associate(proxyPort);
         try {
-            association.setServerModel(fullModel);
-            association.getDataValues(
-                    (FcModelNode) fullModel.findModelNode(LD + "/XCBR1.Pos", Fc.ST));
-            FcModelNode cf = (FcModelNode) fullModel.findModelNode(LD + "/XCBR1.Pos", Fc.CF);
-            assertThat(cf).isNotNull();
-            assertThatThrownBy(() -> association.getDataValues(cf))
-                    .isInstanceOfSatisfying(
-                            ServiceError.class,
-                            e ->
-                                    assertThat(e.getErrorCode())
-                                            .isEqualTo(ServiceError.INSTANCE_NOT_AVAILABLE));
+            ServerModel model = association.retrieveModel();
+            DataSet events = model.getDataSet(LD + "/LLN0.Events");
+            assertThat(events).isNotNull();
+            try {
+                return association.getDataSetValues(events).stream().allMatch(e -> e == null);
+            } catch (Exception e) {
+                return false;
+            }
         } finally {
             association.close();
         }
-        assertThat(XCBR_CTLMODEL).isNotEmpty();
     }
 
     @Test
@@ -315,6 +283,30 @@ class MmsReadPolicyIntegrationTest {
     }
 
     @Test
+    void definingADataSetWithAControlMemberIsDenied() throws Exception {
+        start(
+                "rules:\n"
+                        + "  default_action: ALLOW\n"
+                        + "  iec61850_services:\n"
+                        + "    allow_dynamic_datasets: true\n");
+        ServerModel fullModel = directModel();
+        ClientAssociation association = associate(proxyPort);
+        try {
+            association.setServerModel(fullModel);
+            FcModelNode control = (FcModelNode) fullModel.findModelNode(LD + "/CSWI1.Pos", Fc.CO);
+            DataSet dataSet = new DataSet(LD + "/LLN0.ControlDs", List.of(control));
+            assertThatThrownBy(() -> association.createDataSet(dataSet))
+                    .isInstanceOfSatisfying(
+                            ServiceError.class,
+                            e ->
+                                    assertThat(e.getErrorCode())
+                                            .isEqualTo(ServiceError.ACCESS_VIOLATION));
+        } finally {
+            association.close();
+        }
+    }
+
+    @Test
     void fileServicesAreDeniedByDefault() throws Exception {
         start("rules:\n  default_action: ALLOW\n");
         ClientAssociation association = associate(proxyPort);
@@ -347,42 +339,65 @@ class MmsReadPolicyIntegrationTest {
         }
     }
 
-    private static final String WRITE_ONLY_RULES =
+    private static final String CONTROL_RULES =
             """
             rules:
               default_action:
                 read: DENY
                 write: DENY
-              iec61850_services:
-                readable_fcs: [ST, MX]
               objects:
                 - reference: "RelayIEDPROT/XCBR1.Pos"
                   allow_read: true
                 - reference: "RelayIEDPROT/CSWI1.Pos"
-                  allow_read: false
+                  allow_read: %s
                   allow_write: true
             """;
 
     @Test
-    void writeOnlyControlObjectCanBeSetUpSelectedAndOperatedWhileItsLnStaysHidden()
-            throws Exception {
-        start(WRITE_ONLY_RULES);
+    void controlObjectWithAllowReadCanBeSetUpSelectedAndOperated() throws Exception {
+        start(CONTROL_RULES.formatted(true));
         ServerModel fullModel = directModel();
         String cswiPos = LD + "/CSWI1.Pos";
         ClientAssociation association = associate(proxyPort);
         try {
-            assertThat(lnNames(association.retrieveModel())).doesNotContain("CSWI1");
             association.setServerModel(fullModel);
 
-            // What libiec61850's ControlObjectClient_create asks first: ctlModel (FC CF, not
-            // readable here) and the type of LN$CO$DO.
+            // What libiec61850's ControlObjectClient_create asks first: ctlModel and the type of
+            // LN$CO$DO.
             BdaInt8 ctlModel = (BdaInt8) fullModel.findModelNode(cswiPos + ".ctlModel", Fc.CF);
             association.getDataValues(ctlModel);
             assertThat(ctlModel.getValue()).isEqualTo((byte) 2); // sbo-with-normal-security
-            ConfirmedServiceResponse type = typeOf(association, "CSWI1$CO$Pos");
-            assertThat(type.getGetVariableAccessAttributes().getTypeDescription()).isNotNull();
+            assertThat(typeOf(association, "CSWI1$CO$Pos").getGetVariableAccessAttributes())
+                    .isNotNull();
 
-            // The type lookup did not select on the IED: another client can still select.
+            selectAndOperate(association, fullModel, cswiPos);
+            assertThat(iedWrites).containsExactly(cswiPos + ".Oper.ctlVal=true");
+        } finally {
+            association.close();
+        }
+    }
+
+    @Test
+    void writeOnlyControlObjectCanBeSelectedAndOperatedButItsCtlModelIsNotReadable()
+            throws Exception {
+        start(CONTROL_RULES.formatted(false));
+        ServerModel fullModel = directModel();
+        String cswiPos = LD + "/CSWI1.Pos";
+        ClientAssociation association = associate(proxyPort);
+        try {
+            association.setServerModel(fullModel);
+
+            // Reads are judged by allow_read, so ctlModel needs allow_read: true ...
+            BdaInt8 ctlModel = (BdaInt8) fullModel.findModelNode(cswiPos + ".ctlModel", Fc.CF);
+            assertThatThrownBy(() -> association.getDataValues(ctlModel))
+                    .isInstanceOfSatisfying(
+                            ServiceError.class,
+                            e ->
+                                    assertThat(e.getErrorCode())
+                                            .isEqualTo(ServiceError.INSTANCE_NOT_AVAILABLE));
+            // ... GetVariableAccessAttributes is forwarded and does not select on the IED ...
+            assertThat(typeOf(association, "CSWI1$CO$Pos").getGetVariableAccessAttributes())
+                    .isNotNull();
             ClientAssociation other = associate(iedPort);
             try {
                 ServerModel otherModel = other.retrieveModel();
@@ -392,34 +407,27 @@ class MmsReadPolicyIntegrationTest {
                 other.close();
             }
 
-            // Select (once the other client's selection is released) and Operate.
-            FcModelNode pos = (FcModelNode) fullModel.findModelNode(cswiPos, Fc.CO);
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            boolean selected = association.select(pos);
-            while (!selected && System.nanoTime() < deadline) {
-                Thread.sleep(50);
-                selected = association.select(pos);
-            }
-            assertThat(selected).isTrue();
-            ((BdaBoolean) fullModel.findModelNode(cswiPos + ".Oper.ctlVal", Fc.CO)).setValue(true);
-            association.operate(pos);
+            // ... and Select / Operate follow allow_write alone.
+            selectAndOperate(association, fullModel, cswiPos);
             assertThat(iedWrites).containsExactly(cswiPos + ".Oper.ctlVal=true");
-
-            // Everything else of the hidden Logical Node stays hidden.
-            assertThatThrownBy(
-                            () ->
-                                    association.getDataValues(
-                                            (FcModelNode) fullModel.findModelNode(cswiPos, Fc.ST)))
-                    .isInstanceOfSatisfying(
-                            ServiceError.class,
-                            e ->
-                                    assertThat(e.getErrorCode())
-                                            .isEqualTo(ServiceError.INSTANCE_NOT_AVAILABLE));
-            assertThatThrownBy(() -> typeOf(association, "CSWI1$ST$Pos"))
-                    .isInstanceOf(ServiceError.class);
         } finally {
             association.close();
         }
+    }
+
+    /** Select (retried until another client's selection is released) and Operate with true. */
+    private static void selectAndOperate(
+            ClientAssociation association, ServerModel model, String reference) throws Exception {
+        FcModelNode pos = (FcModelNode) model.findModelNode(reference, Fc.CO);
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        boolean selected = association.select(pos);
+        while (!selected && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+            selected = association.select(pos);
+        }
+        assertThat(selected).isTrue();
+        ((BdaBoolean) model.findModelNode(reference + ".Oper.ctlVal", Fc.CO)).setValue(true);
+        association.operate(pos);
     }
 
     private static final String REPORT_RULES =
@@ -429,39 +437,38 @@ class MmsReadPolicyIntegrationTest {
                 read: DENY
                 write: DENY
               iec61850_services:
-                allow_reports: true
+                allow_reports: %s
               objects:
                 - reference: "RelayIEDPROT/XCBR1.Pos"
                   allow_read: true
             """;
 
     @Test
-    void rcbDataSetCanBeWrittenUnchangedButNotChangedWhileReadsAreFiltered() throws Exception {
-        start("/test-relay-rcb.icd", REPORT_RULES);
+    void reportControlWritesAreDeniedByDefaultAndPassWhenAllowed() throws Exception {
+        start("/test-relay-rcb.icd", REPORT_RULES.formatted(false));
+        assertThat(configureReport()).isNotNull();
+        tearDown();
+
+        start("/test-relay-rcb.icd", REPORT_RULES.formatted(true));
+        assertThat(configureReport()).isNull();
+    }
+
+    /** Writes DatSet and enables the URCB; returns the ServiceError of a denied step, or null. */
+    private ServiceError configureReport() throws Exception {
         ClientAssociation association = associate(proxyPort);
         try {
             ServerModel model = association.retrieveModel();
             Urcb urcb = model.getUrcb(LD + "/LLN0.urcbA");
             assertThat(urcb).isNotNull();
             association.getRcbValues(urcb);
-            assertThat(urcb.getDatSet().getStringValue()).isEqualTo(LD + "/LLN0$Events");
-
-            // unchanged (as clients configuring an RCB send it): checked with the IED, forwarded
-            association.setDataValues(urcb.getDatSet());
-            urcb.getDatSet().setValue(LD + "/LLN0.Events"); // IEC form of the same reference
-            association.setDataValues(urcb.getDatSet());
-
-            // another data set: denied, the IED keeps its value
-            urcb.getDatSet().setValue(LD + "/LLN0$Other");
-            assertThatThrownBy(() -> association.setDataValues(urcb.getDatSet()))
-                    .isInstanceOf(ServiceError.class);
-            association.getRcbValues(urcb);
-            assertThat(urcb.getDatSet().getStringValue().replace('.', '$'))
-                    .isEqualTo(LD + "/LLN0$Events");
-
-            // the rest of the RCB configuration and enabling still work
-            association.enableReporting(urcb);
-            association.disableReporting(urcb);
+            try {
+                association.setDataValues(urcb.getDatSet());
+                association.enableReporting(urcb);
+                association.disableReporting(urcb);
+                return null;
+            } catch (ServiceError e) {
+                return e;
+            }
         } finally {
             association.close();
         }

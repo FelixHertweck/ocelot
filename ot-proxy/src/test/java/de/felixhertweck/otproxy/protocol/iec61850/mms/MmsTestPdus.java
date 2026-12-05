@@ -11,16 +11,12 @@ import com.beanit.asn1bean.ber.types.BerNull;
 import com.beanit.asn1bean.ber.types.string.BerGraphicString;
 import com.beanit.asn1bean.ber.types.string.BerVisibleString;
 import com.beanit.iec61850bean.internal.BerBoolean;
-import com.beanit.iec61850bean.internal.mms.asn1.AccessResult;
 import com.beanit.iec61850bean.internal.mms.asn1.AlternateAccess;
 import com.beanit.iec61850bean.internal.mms.asn1.AlternateAccessSelection;
 import com.beanit.iec61850bean.internal.mms.asn1.ConcludeRequestPDU;
 import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedRequestPDU;
-import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedResponsePDU;
 import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedServiceRequest;
-import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedServiceResponse;
 import com.beanit.iec61850bean.internal.mms.asn1.Data;
-import com.beanit.iec61850bean.internal.mms.asn1.DataAccessError;
 import com.beanit.iec61850bean.internal.mms.asn1.DefineNamedVariableListRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.DeleteNamedVariableListRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.FileCloseRequest;
@@ -31,17 +27,13 @@ import com.beanit.iec61850bean.internal.mms.asn1.FileOpenRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.FileReadRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.FloatingPoint;
 import com.beanit.iec61850bean.internal.mms.asn1.GetNameListRequest;
-import com.beanit.iec61850bean.internal.mms.asn1.GetNameListResponse;
 import com.beanit.iec61850bean.internal.mms.asn1.GetNamedVariableListAttributesRequest;
-import com.beanit.iec61850bean.internal.mms.asn1.GetNamedVariableListAttributesResponse;
 import com.beanit.iec61850bean.internal.mms.asn1.GetVariableAccessAttributesRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.Identifier;
 import com.beanit.iec61850bean.internal.mms.asn1.MMSpdu;
 import com.beanit.iec61850bean.internal.mms.asn1.ObjectClass;
 import com.beanit.iec61850bean.internal.mms.asn1.ObjectName;
 import com.beanit.iec61850bean.internal.mms.asn1.ReadRequest;
-import com.beanit.iec61850bean.internal.mms.asn1.ReadResponse;
-import com.beanit.iec61850bean.internal.mms.asn1.RejectPDU;
 import com.beanit.iec61850bean.internal.mms.asn1.Unsigned32;
 import com.beanit.iec61850bean.internal.mms.asn1.VariableAccessSpecification;
 import com.beanit.iec61850bean.internal.mms.asn1.VariableDefs;
@@ -293,21 +285,6 @@ final class MmsTestPdus {
         return confirmed(invokeId, svc);
     }
 
-    /** GetNamedVariableListAttributes response whose members are {@code LN$FC$DO} items of LD. */
-    static byte[] dataSetAttributesResponse(long invokeId, String... items) {
-        VariableDefs defs = new VariableDefs();
-        for (String item : items) {
-            defs.getSEQUENCE().add(var(item));
-        }
-        GetNamedVariableListAttributesResponse response =
-                new GetNamedVariableListAttributesResponse();
-        response.setMmsDeletable(new BerBoolean(false));
-        response.setListOfVariable(defs);
-        ConfirmedServiceResponse svc = new ConfirmedServiceResponse();
-        svc.setGetNamedVariableListAttributes(response);
-        return confirmedResponse(invokeId, svc);
-    }
-
     static byte[] fileDirectory(long invokeId) {
         FileDirectoryRequest req = new FileDirectoryRequest();
         FileName name = new FileName();
@@ -361,15 +338,6 @@ final class MmsTestPdus {
         ObjectName name = new ObjectName();
         name.setDomainSpecific(ds);
         return name;
-    }
-
-    private static byte[] confirmedResponse(long invokeId, ConfirmedServiceResponse svc) {
-        ConfirmedResponsePDU resp = new ConfirmedResponsePDU();
-        resp.setInvokeID(new Unsigned32(invokeId));
-        resp.setService(svc);
-        MMSpdu pdu = new MMSpdu();
-        pdu.setConfirmedResponsePDU(resp);
-        return encode(pdu);
     }
 
     static byte[] defineNamedVariableList(long invokeId) {
@@ -441,69 +409,6 @@ final class MmsTestPdus {
         ObjectName name = new ObjectName();
         name.setVmdSpecific(new Identifier(item.getBytes(StandardCharsets.UTF_8)));
         return name;
-    }
-
-    /** GetNameList response; {@code moreFollows == null} omits the field (DEFAULT TRUE). */
-    static byte[] nameListResponse(long invokeId, Boolean moreFollows, String... names) {
-        GetNameListResponse.ListOfIdentifier list = new GetNameListResponse.ListOfIdentifier();
-        for (String name : names) {
-            list.getIdentifier().add(new Identifier(name.getBytes(StandardCharsets.UTF_8)));
-        }
-        GetNameListResponse response = new GetNameListResponse();
-        response.setListOfIdentifier(list);
-        if (moreFollows != null) {
-            response.setMoreFollows(new BerBoolean(moreFollows));
-        }
-        ConfirmedServiceResponse svc = new ConfirmedServiceResponse();
-        svc.setGetNameList(response);
-        return confirmedResponse(invokeId, svc);
-    }
-
-    /** Read-Response with one success item (an integer), as an IED would send it. */
-    static byte[] readResponse(long invokeId) {
-        AccessResult result = new AccessResult();
-        result.setSuccess(integer(1));
-        ReadResponse.ListOfAccessResult list = new ReadResponse.ListOfAccessResult();
-        list.getAccessResult().add(result);
-        ReadResponse response = new ReadResponse();
-        response.setListOfAccessResult(list);
-        ConfirmedServiceResponse svc = new ConfirmedServiceResponse();
-        svc.setRead(response);
-        return confirmedResponse(invokeId, svc);
-    }
-
-    /**
-     * Read-Response with the given results; a {@code null} entry is a failure ({@code
-     * object-non-existent}).
-     */
-    static byte[] readResponse(long invokeId, Data... results) {
-        ReadResponse.ListOfAccessResult list = new ReadResponse.ListOfAccessResult();
-        for (Data data : results) {
-            AccessResult result = new AccessResult();
-            if (data != null) {
-                result.setSuccess(data);
-            } else {
-                result.setFailure(new DataAccessError(10));
-            }
-            list.getAccessResult().add(result);
-        }
-        ReadResponse response = new ReadResponse();
-        response.setListOfAccessResult(list);
-        ConfirmedServiceResponse svc = new ConfirmedServiceResponse();
-        svc.setRead(response);
-        return confirmedResponse(invokeId, svc);
-    }
-
-    /** Reject PDU from the IED for a confirmed request ({@code invalid-argument}). */
-    static byte[] reject(long originalInvokeId) {
-        RejectPDU.RejectReason reason = new RejectPDU.RejectReason();
-        reason.setConfirmedRequestPDU(new BerInteger(4));
-        RejectPDU reject = new RejectPDU();
-        reject.setOriginalInvokeID(new Unsigned32(originalInvokeId));
-        reject.setRejectReason(reason);
-        MMSpdu pdu = new MMSpdu();
-        pdu.setRejectPDU(reject);
-        return encode(pdu);
     }
 
     /**

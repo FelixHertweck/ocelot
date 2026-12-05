@@ -19,7 +19,10 @@ import de.felixhertweck.otproxy.core.pipeline.RequestPipeline;
 import de.felixhertweck.otproxy.core.rules.RuleEngine;
 import org.junit.jupiter.api.Test;
 
-/** Case-insensitivity, multi-item rate limiting, Identify/Status, read and service policy. */
+/**
+ * Case-insensitivity, multi-item rate limiting, Identify/Status, read and service policy. Requests
+ * only: the inspector never sees (or changes) what the IED answers.
+ */
 class MmsPolicyInspectorTest {
 
     private static final String LD = MmsTestPdus.LD;
@@ -40,8 +43,6 @@ class MmsPolicyInspectorTest {
             return !up.isEmpty();
         }
     }
-
-    // ---------------------------------------------------------------- R1: case-insensitivity
 
     @Test
     void selectIsRecognisedInAnyCase() throws IOException {
@@ -235,37 +236,6 @@ class MmsPolicyInspectorTest {
     }
 
     @Test
-    void unsetDefaultActionFailsSafeToHiding() {
-        RulesConfig rules = new RulesConfig();
-        MmsReadPolicy policy = MmsReadPolicy.from(rules);
-        assertThat(policy.isLnHidden(LD, "MMXU1")).isTrue();
-        assertThat(policy.isLnHidden(LD, "LLN0")).isFalse();
-    }
-
-    @Test
-    void readableFcsRestrictReadsButNotControl() throws IOException {
-        MmsRequestInspector in =
-                inspector(
-                        rules(
-                                "ALLOW",
-                                services(false, false, false, "ST", "mx"),
-                                object(XCBR, true)));
-        assertThat(down(in, MmsTestPdus.read(1, "XCBR1$ST$Pos$stVal")).forwarded()).isTrue();
-        assertThat(down(in, MmsTestPdus.read(1, "MMXU1$MX$TotW")).forwarded()).isTrue();
-        Io cf = down(in, MmsTestPdus.read(1, "XCBR1$CF$Pos$sboTimeout"));
-        assertThat(cf.forwarded()).isFalse();
-        assertThat(failureCodes(cf)).containsExactly(10L);
-        // ctlModel of a write-allowed object is needed to operate it (see writeOnlyControlObject*)
-        assertThat(down(in, MmsTestPdus.read(1, "XCBR1$CF$Pos$ctlModel")).forwarded()).isTrue();
-        // FC CO remains governed by the control rules
-        assertThat(down(in, MmsTestPdus.read(1, XCBR1_SBO())).forwarded()).isTrue();
-    }
-
-    private static String XCBR1_SBO() {
-        return "XCBR1$CO$Pos$SBO";
-    }
-
-    @Test
     void readRateLimitIsAppliedPerItemAndNotConsumedByDeniedReads() throws IOException {
         Iec61850PointRuleConfig rule = object(XCBR, false, true);
         rule.setRead(limit(2));
@@ -289,222 +259,6 @@ class MmsPolicyInspectorTest {
     // ---------------------------------------------------------------- Attributes
 
     @Test
-    void getVariableAccessAttributesOnHiddenOrUnreadableIsNonExistent() throws IOException {
-        MmsRequestInspector in =
-                inspector(
-                        rules(
-                                "DENY",
-                                services(false, false, false, "ST"),
-                                object(XCBR, false, true)));
-        assertThat(down(in, MmsTestPdus.getVariableAccessAttributes(1, LD, "XCBR1$ST")).forwarded())
-                .isTrue();
-        for (String item : new String[] {"MMXU1$MX", "XCBR1$CF", "mmxu1"}) {
-            Io io = down(in, MmsTestPdus.getVariableAccessAttributes(1, LD, item));
-            assertThat(io.forwarded()).as(item).isFalse();
-            assertThat(accessErrorCode(io)).as(item).isEqualTo(2);
-        }
-    }
-
-    // ---------------------------------------------------------------- GetNameList filtering
-
-    private static final List<String> LD_NAMES =
-            List.of(
-                    "LLN0",
-                    "LLN0$ST",
-                    "LLN0$ST$Mod",
-                    "XCBR1",
-                    "XCBR1$ST",
-                    "XCBR1$ST$Pos",
-                    "MMXU1",
-                    "MMXU1$MX",
-                    "MMXU1$MX$TotW");
-
-    @Test
-    void nameListResponsesDropHiddenLogicalNodes() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        Io request = send(in, MmsTestPdus.getNameList(11, 0, LD, null));
-        assertThat(request.forwarded()).isTrue();
-
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(MmsCodec.nameListResponse(11, LD_NAMES, true), toClient::add, b -> {});
-        assertThat(toClient).hasSize(1);
-        var response = MmsCodec.decodeNameListResponse(toClient.get(0)).orElseThrow();
-        assertThat(response.invokeId()).isEqualTo(11);
-        assertThat(response.moreFollows()).isTrue();
-        assertThat(response.names())
-                .containsExactly(
-                        "LLN0", "LLN0$ST", "LLN0$ST$Mod", "XCBR1", "XCBR1$ST", "XCBR1$ST$Pos");
-    }
-
-    @Test
-    void reusingAnOutstandingInvokeIdCannotBypassNameListFiltering() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        assertThat(send(in, MmsTestPdus.getNameList(21, 0, LD, null)).forwarded()).isTrue();
-
-        // Same invokeID while the GetNameList is outstanding: refused, never reaches the IED.
-        Io reuse = send(in, MmsTestPdus.read(21, "XCBR1$ST$Pos"));
-        assertThat(reuse.forwarded()).isFalse();
-        assertThat(reuse.response().getConfirmedErrorPDU()).isNotNull();
-
-        // The IED's GetNameList answer is therefore still filtered.
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(MmsCodec.nameListResponse(21, LD_NAMES, false), toClient::add, b -> {});
-        assertThat(MmsCodec.decodeNameListResponse(toClient.get(0)).orElseThrow().names())
-                .doesNotContain("MMXU1", "MMXU1$MX", "MMXU1$MX$TotW");
-
-        // Once answered, the invokeID is free again.
-        assertThat(send(in, MmsTestPdus.read(21, "XCBR1$ST$Pos")).forwarded()).isTrue();
-    }
-
-    @Test
-    void nameListWithNothingHiddenIsForwardedByteIdentical() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        send(in, MmsTestPdus.getNameList(12, 0, LD, null));
-        byte[] response = MmsCodec.nameListResponse(12, List.of("LLN0", "XCBR1"), false);
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(response, toClient::add, b -> {});
-        assertThat(toClient).hasSize(1);
-        assertThat(toClient.get(0)).isSameAs(response);
-    }
-
-    @Test
-    void dataSetNameListsAreFilteredByLogicalNodeOnly() throws IOException {
-        MmsRequestInspector in =
-                inspector(
-                        rules(
-                                "DENY",
-                                services(false, false, false, "ST"),
-                                object(XCBR, false, true)));
-        send(in, MmsTestPdus.getNameList(13, 2, LD, null));
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(
-                MmsCodec.nameListResponse(13, List.of("LLN0$DS1", "XCBR1$DS2", "MMXU1$DS3"), false),
-                toClient::add,
-                b -> {});
-        assertThat(MmsCodec.decodeNameListResponse(toClient.get(0)).orElseThrow().names())
-                .containsExactly("LLN0$DS1", "XCBR1$DS2");
-    }
-
-    @Test
-    void emptyFilteredPageWithMoreFollowsContinuesUpstream() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        send(in, MmsTestPdus.getNameList(14, 0, LD, null));
-
-        List<byte[]> toClient = new ArrayList<>();
-        List<byte[]> toIed = new ArrayList<>();
-        in.onUpstreamPdu(
-                MmsCodec.nameListResponse(14, List.of("MMXU1", "MMXU1$MX"), true),
-                toClient::add,
-                toIed::add);
-        // Nothing for the client yet (an empty page would leave it without continueAfter);
-        // the proxy asks the IED for the next page itself, behind the last name it returned.
-        assertThat(toClient).isEmpty();
-        assertThat(toIed).hasSize(1);
-        var next = (MmsCodec.ConfirmedRequest) MmsCodec.decode(toIed.get(0));
-        assertThat(next.invokeId()).isEqualTo(14);
-        assertThat(next.nameList().domainId()).isEqualTo(LD);
-        assertThat(
-                        MmsTestPdus.decode(toIed.get(0))
-                                .getConfirmedRequestPDU()
-                                .getService()
-                                .getGetNameList()
-                                .getContinueAfter()
-                                .toString())
-                .isEqualTo("MMXU1$MX");
-
-        in.onUpstreamPdu(
-                MmsCodec.nameListResponse(14, List.of("XCBR1", "MMXU2"), false),
-                toClient::add,
-                toIed::add);
-        assertThat(MmsCodec.decodeNameListResponse(toClient.get(0)).orElseThrow().names())
-                .containsExactly("XCBR1");
-        assertThat(toIed).hasSize(1);
-    }
-
-    @Test
-    void logicalDeviceListIsNotFilteredAndOtherNameListFormsAreDenied() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null));
-        Io domains = down(in, MmsTestPdus.getNameList(15, 9, null, null));
-        assertThat(domains.forwarded()).isTrue();
-        // vmd-scoped variable list: cannot be mapped to logical nodes
-        assertThat(down(in, MmsTestPdus.getNameList(16, 0, null, null)).forwarded()).isFalse();
-        // journals
-        assertThat(down(in, MmsTestPdus.getNameList(17, 8, LD, null)).forwarded()).isFalse();
-    }
-
-    @Test
-    void nameListIsUnfilteredWhenNothingIsConfiguredToHide() throws IOException {
-        MmsRequestInspector in = inspector(rules("ALLOW", null));
-        assertThat(down(in, MmsTestPdus.getNameList(18, 8, LD, null)).forwarded()).isTrue();
-    }
-
-    @Test
-    void undecodableNameListResponseIsReplacedByError() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null));
-        send(in, MmsTestPdus.getNameList(19, 0, LD, null));
-        // A Confirmed-Response for invokeID 19 that is not a GetNameList response
-        byte[] other = MmsTestPdus.dataSetAttributesResponse(19, "LLN0$ST$Mod");
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(other, toClient::add, b -> {});
-        assertThat(toClient).hasSize(1);
-        assertThat(MmsTestPdus.decode(toClient.get(0)).getConfirmedErrorPDU()).isNotNull();
-    }
-
-    @Test
-    void errorResponsesAndUnrelatedPdusAreForwardedAndPendingIsCleared() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null));
-        send(in, MmsTestPdus.getNameList(20, 0, LD, null));
-        byte[] error = MmsCodec.serviceErrorDenied(20, "x");
-        byte[] report = {(byte) 0xA3, 0x00};
-        byte[] unknownInvoke = MmsCodec.nameListResponse(99, List.of("MMXU1"), false);
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(error, toClient::add, b -> {});
-        in.onUpstreamPdu(report, toClient::add, b -> {});
-        in.onUpstreamPdu(unknownInvoke, toClient::add, b -> {});
-        // a response without an outstanding request is dropped (it could not be filtered)
-        assertThat(toClient).containsExactly(error, report);
-        // pending(20) is gone: a later response with that id is dropped as well
-        byte[] late = MmsCodec.nameListResponse(20, List.of("MMXU1"), false);
-        assertThat(up(in, late)).isEmpty();
-    }
-
-    // ---------------------------------------------------------------- Data sets
-
-    @Test
-    void dataSetWithHiddenMemberIsReplacedByError() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        assertThat(
-                        send(in, MmsTestPdus.getNamedVariableListAttributes(21, LD, "LLN0$DS1"))
-                                .forwarded())
-                .isTrue();
-        byte[] visible = MmsTestPdus.dataSetAttributesResponse(21, "LLN0$ST$Mod", "XCBR1$ST$Pos");
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(visible, toClient::add, b -> {});
-        assertThat(toClient).containsExactly(visible);
-
-        send(in, MmsTestPdus.getNamedVariableListAttributes(22, LD, "LLN0$DS2"));
-        toClient.clear();
-        in.onUpstreamPdu(
-                MmsTestPdus.dataSetAttributesResponse(22, "XCBR1$ST$Pos", "MMXU1$MX$TotW"),
-                toClient::add,
-                b -> {});
-        assertThat(toClient).hasSize(1);
-        var error = MmsTestPdus.decode(toClient.get(0)).getConfirmedErrorPDU();
-        assertThat(error.getInvokeID().longValue()).isEqualTo(22);
-        assertThat(error.getServiceError().getErrorClass().getAccess().longValue()).isEqualTo(2);
-    }
-
-    @Test
-    void dataSetRequestsInHiddenLogicalNodesAreNonExistent() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null));
-        Io io = down(in, MmsTestPdus.getNamedVariableListAttributes(23, LD, "MMXU1$DS1"));
-        assertThat(io.forwarded()).isFalse();
-        assertThat(accessErrorCode(io)).isEqualTo(2);
-    }
-
-    // ---------------------------------------------------------------- Services
-
-    @Test
     void dynamicDataSetsAreDeniedByDefaultAndAllowedWhenEnabled() throws IOException {
         MmsRequestInspector denied = inspector(rules("ALLOW", null));
         for (byte[] pdu :
@@ -522,21 +276,6 @@ class MmsPolicyInspectorTest {
                 }) {
             assertThat(down(allowed, pdu).forwarded()).isTrue();
         }
-    }
-
-    @Test
-    void definingADataSetWithHiddenMembersIsDenied() throws IOException {
-        // defineNamedVariableList() uses MMXU1$MX$TotW as its member
-        MmsRequestInspector in =
-                inspector(rules("DENY", services(false, true, false), object(XCBR, false, true)));
-        assertThat(down(in, MmsTestPdus.defineNamedVariableList(31)).forwarded()).isFalse();
-        MmsRequestInspector readable =
-                inspector(
-                        rules(
-                                "DENY",
-                                services(false, true, false),
-                                object(LD + "/MMXU1.TotW", false, true)));
-        assertThat(down(readable, MmsTestPdus.defineNamedVariableList(31)).forwarded()).isTrue();
     }
 
     @Test
@@ -572,115 +311,6 @@ class MmsPolicyInspectorTest {
     }
 
     @Test
-    void reportControlWritesAreAllowedWhenEnabledButNotInHiddenLogicalNodes() throws IOException {
-        MmsRequestInspector in =
-                inspector(rules("DENY", services(true, false, false), object(XCBR, false, true)));
-        assertThat(
-                        down(
-                                        in,
-                                        MmsTestPdus.write(
-                                                42,
-                                                "LLN0$BR$brcb01$RptEna",
-                                                MmsTestPdus.bool(true)))
-                                .forwarded())
-                .isTrue();
-        assertThat(
-                        down(
-                                        in,
-                                        MmsTestPdus.write(
-                                                42,
-                                                "XCBR1$RP$urcb01$RptEna",
-                                                MmsTestPdus.bool(true)))
-                                .forwarded())
-                .isTrue();
-        Io hidden =
-                down(in, MmsTestPdus.write(43, "MMXU1$RP$urcb01$RptEna", MmsTestPdus.bool(true)));
-        assertThat(hidden.forwarded()).isFalse();
-        assertThat(failureCodes(hidden)).containsExactly(10L);
-        // other FCs stay denied even with allow_reports
-        assertThat(
-                        down(in, MmsTestPdus.write(44, "LLN0$SP$x$y", MmsTestPdus.bool(true)))
-                                .forwarded())
-                .isFalse();
-    }
-
-    @Test
-    void upstreamUnconfirmedPdusPassUnchanged() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null));
-        byte[] report = {(byte) 0xA3, 0x03, (byte) 0x80, 0x01, 0x00};
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(report, toClient::add, b -> {});
-        assertThat(toClient).containsExactly(report);
-    }
-
-    // ---------------------------------------------------------------- Review fixes: correlation
-
-    @Test
-    void untrackedRequestTypesCannotLendTheirInvokeIdToANameList() throws IOException {
-        // Read 7 outstanding, then GetNameList 7: formerly the Read response consumed the name
-        // list entry and the IED's name list reached the client unfiltered.
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        assertThat(send(in, MmsTestPdus.read(7, "XCBR1$ST$Pos")).forwarded()).isTrue();
-        Io reuse = send(in, MmsTestPdus.getNameList(7, 0, LD, null));
-        assertThat(reuse.forwarded()).isFalse();
-        assertThat(reuse.response().getConfirmedErrorPDU()).isNotNull();
-        byte[] readResponse = MmsTestPdus.readResponse(7);
-        assertThat(up(in, readResponse)).containsExactly(readResponse);
-        // a stray second response for 7 (e.g. a name list) has no outstanding request: dropped
-        assertThat(up(in, MmsCodec.nameListResponse(7, LD_NAMES, false))).isEmpty();
-    }
-
-    @Test
-    void responseWithAnotherServiceThanTheRequestIsReplacedByAnError() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        // filtered entry (GetNameList) answered with a Read response
-        send(in, MmsTestPdus.getNameList(8, 0, LD, null));
-        List<byte[]> toClient = up(in, MmsTestPdus.readResponse(8));
-        assertThat(toClient).hasSize(1);
-        assertThat(
-                        MmsTestPdus.decode(toClient.get(0))
-                                .getConfirmedErrorPDU()
-                                .getInvokeID()
-                                .longValue())
-                .isEqualTo(8);
-        // the entry is consumed: the real name list arriving later is dropped, never unfiltered
-        assertThat(up(in, MmsCodec.nameListResponse(8, LD_NAMES, false))).isEmpty();
-
-        // unfiltered entry (Read) answered with a GetNameList response: not forwarded either
-        send(in, MmsTestPdus.read(9, "XCBR1$ST$Pos"));
-        toClient = up(in, MmsCodec.nameListResponse(9, LD_NAMES, false));
-        assertThat(toClient).hasSize(1);
-        assertThat(MmsTestPdus.decode(toClient.get(0)).getConfirmedErrorPDU()).isNotNull();
-        // the invokeID is free again
-        assertThat(send(in, MmsTestPdus.read(9, "XCBR1$ST$Pos")).forwarded()).isTrue();
-    }
-
-    @Test
-    void outstandingRequestsAreCappedForAllServices() throws IOException {
-        MmsRequestInspector in = inspector(rules("ALLOW", null));
-        for (int i = 0; i < MmsRequestInspector.MAX_PENDING; i++) {
-            assertThat(send(in, MmsTestPdus.read(i, "MMXU1$MX$TotW")).forwarded()).isTrue();
-        }
-        Io over = send(in, MmsTestPdus.read(100_000, "MMXU1$MX$TotW"));
-        assertThat(over.forwarded()).isFalse();
-        assertThat(accessErrorCode(over)).isEqualTo(3);
-        // one response frees one slot
-        up(in, MmsTestPdus.readResponse(0));
-        assertThat(send(in, MmsTestPdus.read(100_000, "MMXU1$MX$TotW")).forwarded()).isTrue();
-    }
-
-    @Test
-    void rejectFromTheIedFreesTheInvokeIdAndIsForwarded() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        send(in, MmsTestPdus.getNameList(12, 0, LD, null));
-        byte[] reject = MmsTestPdus.reject(12);
-        assertThat(up(in, reject)).containsExactly(reject);
-        assertThat(send(in, MmsTestPdus.read(12, "XCBR1$ST$Pos")).forwarded()).isTrue();
-    }
-
-    // ---------------------------------------------------------------- invokeID canonical form
-
-    @Test
     void invokeIdsOutsideUnsigned32AreRejectedNotForwarded() throws IOException {
         MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
         // -1 ("02 01 FF", which the response side would have read as 255), -128 ("02 01 80"),
@@ -709,21 +339,6 @@ class MmsPolicyInspectorTest {
     }
 
     @Test
-    void invokeIdsWithTheHighBitSetAreCorrelatedInTheirCanonicalForm() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        for (long id : new long[] {0x80, 0xFF, 0x8000_0000L, 0xFFFF_FFFFL}) {
-            assertThat(send(in, MmsTestPdus.getNameList(id, 0, LD, null)).forwarded()).isTrue();
-            List<byte[]> toClient = up(in, MmsCodec.nameListResponse(id, LD_NAMES, false));
-            var response = MmsCodec.decodeNameListResponse(toClient.get(0)).orElseThrow();
-            assertThat(response.invokeId()).isEqualTo(id);
-            assertThat(response.names()).doesNotContain("MMXU1");
-        }
-        // a response echoing 255 non-canonically ("02 01 FF" = -1) matches nothing: dropped
-        send(in, MmsTestPdus.getNameList(0xFF, 0, LD, null));
-        assertThat(up(in, MmsCodec.nameListResponse(-1, LD_NAMES, false))).isEmpty();
-    }
-
-    @Test
     void identifyWithNonCanonicalInvokeIdIsRejected() throws IOException {
         MmsRequestInspector in = inspector(rules("DENY", null));
         byte[] padded = {(byte) 0xA0, 0x06, 0x02, 0x02, 0x00, 0x07, (byte) 0x82, 0x00};
@@ -736,472 +351,229 @@ class MmsPolicyInspectorTest {
 
     // ---------------------------------------------------------------- Name lists
 
+    // ---------------------------------------------------------------- Reads, request side only
+
     @Test
-    void absentMoreFollowsMeansMoreFollow() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        byte[] absent = MmsTestPdus.nameListResponse(30, null, "LLN0", "XCBR1", "MMXU1");
-        assertThat(MmsCodec.decodeNameListResponse(absent).orElseThrow().moreFollows()).isTrue();
-        send(in, MmsTestPdus.getNameList(30, 0, LD, null));
-        var filtered = MmsCodec.decodeNameListResponse(up(in, absent).get(0)).orElseThrow();
-        assertThat(filtered.names()).containsExactly("LLN0", "XCBR1");
-        assertThat(filtered.moreFollows()).isTrue();
-        // explicitly encoded in the rewritten page
-        assertThat(
-                        MmsTestPdus.decode(MmsCodec.nameListResponse(30, filtered.names(), true))
-                                .getConfirmedResponsePDU()
-                                .getService()
-                                .getGetNameList()
-                                .getMoreFollows())
-                .isNotNull();
+    void unsetDefaultActionFailsSafeToDeny() {
+        MmsReadPolicy policy = MmsReadPolicy.from(new RulesConfig());
+        assertThat(policy.defaultAllows()).isFalse();
+        assertThat(policy.isLnReadable(LD, "MMXU1")).isFalse();
+        assertThat(policy.isLnReadable(LD, "LLN0")).isTrue();
     }
 
     @Test
-    void moreFollowsTrueEncodedAsFfIsAccepted() throws IOException {
+    void structureServicesAreForwardedUnchangedEvenWhenReadsAreDenied() throws IOException {
         MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        byte[] ff =
-                MmsTestPdus.withBooleanTrueAs(
-                        MmsTestPdus.nameListResponse(31, true, "LLN0", "MMXU1"), 0x81, 0xFF);
-        var decoded = MmsCodec.decodeNameListResponse(ff).orElseThrow();
-        assertThat(decoded.moreFollows()).isTrue();
-        send(in, MmsTestPdus.getNameList(31, 0, LD, null));
-        var filtered = MmsCodec.decodeNameListResponse(up(in, ff).get(0)).orElseThrow();
-        assertThat(filtered.names()).containsExactly("LLN0");
-        assertThat(filtered.moreFollows()).isTrue();
-        // nothing hidden: forwarded byte-identical, FF included
-        send(in, MmsTestPdus.getNameList(32, 0, LD, null));
-        byte[] visible =
-                MmsTestPdus.withBooleanTrueAs(
-                        MmsTestPdus.nameListResponse(32, true, "LLN0", "XCBR1"), 0x81, 0xFF);
-        assertThat(up(in, visible)).containsExactly(visible);
-    }
-
-    @Test
-    void nameListNamesOutsideTheIdentifierSetAreHidden() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        send(in, MmsTestPdus.getNameList(33, 0, LD, null));
-        var filtered =
-                MmsCodec.decodeNameListResponse(
-                                up(
-                                                in,
-                                                MmsTestPdus.nameListResponse(
-                                                        33, false, "LLN0", "LLN0\0X", "XCBR1"))
-                                        .get(0))
-                        .orElseThrow();
-        assertThat(filtered.names()).containsExactly("LLN0", "XCBR1");
-        // and a continueAfter with NUL never reaches the IED
-        Io io = send(in, MmsTestPdus.getNameList(34, 0, LD, "XCBR1\0"));
-        assertThat(io.forwarded()).isFalse();
-    }
-
-    // ---------------------------------------------------------------- Select of write-only objects
-
-    @Test
-    void writeOnlyObjectCanBeSelectedWhileItsLogicalNodeStaysHidden() throws IOException {
-        // allow_write without allow_read under read DENY: XCBR1 is hidden, but Select is control
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, true, false)));
-        assertThat(down(in, MmsTestPdus.read(40, "XCBR1$CO$Pos$SBO")).forwarded()).isTrue();
-        for (String item : new String[] {"XCBR1$CO$Pos$Oper", "XCBR1$CO$Pos", "XCBR1$ST$Pos"}) {
-            Io io = down(in, MmsTestPdus.read(41, item));
-            assertThat(io.forwarded()).as(item).isFalse();
-            assertThat(failureCodes(io)).as(item).containsExactly(10L);
+        byte[][] requests = {
+            MmsTestPdus.getNameList(1), // logical device list
+            MmsTestPdus.getNameList(2, 0, LD, null),
+            MmsTestPdus.getNameList(3, 0, LD, "MMXU1"), // continueAfter is not inspected
+            MmsTestPdus.getNameList(4, 2, LD, null), // data set names
+            MmsTestPdus.getVariableAccessAttributes(5, LD, "MMXU1$MX"),
+            MmsTestPdus.getVariableAccessAttributes(6, LD, "XCBR1$CF"),
+            MmsTestPdus.getVariableAccessAttributes(7, LD, "XCBR1$CO$Pos"),
+            MmsTestPdus.getNamedVariableListAttributes(8, LD, "MMXU1$DS1"),
+            MmsTestPdus.identify(9),
+            MmsTestPdus.status(10)
+        };
+        for (byte[] pdu : requests) {
+            Io io = send(in, pdu);
+            assertThat(io.up).hasSize(1);
+            assertThat(io.up.get(0)).isSameAs(pdu);
+            assertThat(io.down).isEmpty();
         }
-        // a denied Select in a hidden LN does not reveal the LN either
-        Io other = down(in, MmsTestPdus.read(42, "XCBR2$CO$Pos$SBO"));
-        assertThat(other.forwarded()).isFalse();
-        assertThat(failureCodes(other)).containsExactly(10L);
+        assertThat(evaluated).isEmpty();
     }
 
-    // ---------------------------------------------------------------- RCB data set
+    @Test
+    void identifiersOutsideTheCharacterSetAreDeniedInForwardedServices() throws IOException {
+        MmsRequestInspector in = inspector(rules("ALLOW", null));
+        for (byte[] pdu :
+                new byte[][] {
+                    MmsTestPdus.getNameList(34, 0, LD, "XCBR1\0"),
+                    MmsTestPdus.getVariableAccessAttributes(35, LD, "XCBR1$CO$Pos\0"),
+                    MmsTestPdus.getNamedVariableListAttributes(36, "Relay IED", "LLN0$Ds")
+                }) {
+            Io io = send(in, pdu);
+            assertThat(io.forwarded()).isFalse();
+            assertThat(accessErrorCode(io)).isEqualTo(3);
+        }
+    }
 
     @Test
-    void rcbDataSetCannotBeChangedWhileReadsAreFiltered() throws IOException {
+    void dataSetReadFollowsTheReadDefault() throws IOException {
+        byte[] read = MmsTestPdus.readNamedList(50);
+        Io allowed = send(inspector(rules("ALLOW", null)), read);
+        assertThat(allowed.up).hasSize(1);
+        assertThat(allowed.up.get(0)).isSameAs(read);
+
+        // members unknown: denied with a service error under the DENY default
+        Io denied = send(inspector(rules("DENY", null, object(XCBR, false, true))), read);
+        assertThat(denied.forwarded()).isFalse();
+        assertThat(accessErrorCode(denied)).isEqualTo(3);
+        assertThat(denied.response().getConfirmedErrorPDU().getInvokeID().longValue())
+                .isEqualTo(50);
+
+        // writing through a data set is never allowed
+        MmsRequestInspector in = inspector(rules("ALLOW", "ALLOW", null));
+        Io write =
+                send(
+                        in,
+                        MmsTestPdus.writeNamedList(
+                                51, MmsTestPdus.control(MmsTestPdus.bool(true))));
+        assertThat(write.forwarded()).isFalse();
+        assertThat(accessErrorCode(write)).isEqualTo(3);
+    }
+
+    @Test
+    void deniedReadsAreAnsweredWithTheSameInvokeIdInCanonicalForm() throws IOException {
+        MmsRequestInspector in = inspector(rules("DENY", null));
+        for (long id : new long[] {0, 0x80, 0xFF, 0x8000_0000L, 0xFFFF_FFFFL}) {
+            Io io = send(in, MmsTestPdus.read(id, "MMXU1$MX$TotW"));
+            assertThat(io.forwarded()).isFalse();
+            assertThat(io.response().getConfirmedResponsePDU().getInvokeID().longValue())
+                    .isEqualTo(id);
+        }
+    }
+
+    // ---------------------------------------------------------------- Control set-up reads
+
+    @Test
+    void selectFollowsAllowWriteAloneAndOtherCoReadsAreDenied() throws IOException {
+        // allow_write without allow_read under read DENY
+        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, true, false)));
+        assertThat(send(in, MmsTestPdus.read(40, "XCBR1$CO$Pos$SBO")).forwarded()).isTrue();
+        for (String item : new String[] {"XCBR1$CO$Pos$Oper", "XCBR1$CO$Pos"}) {
+            Io io = send(in, MmsTestPdus.read(41, item));
+            assertThat(io.forwarded()).as(item).isFalse();
+            assertThat(failureCodes(io)).as(item).containsExactly(3L);
+        }
+        // a denied Select is access-denied, as everywhere
+        Io other = send(in, MmsTestPdus.read(42, "XCBR2$CO$Pos$SBO"));
+        assertThat(other.forwarded()).isFalse();
+        assertThat(failureCodes(other)).containsExactly(3L);
+    }
+
+    @Test
+    void ctlModelReadNeedsAllowReadButTypeLookupAlwaysPasses() throws IOException {
+        // what libiec61850's ControlObjectClient_create asks: ctlModel, then the type of LN$CO$DO
+        for (boolean allowRead : new boolean[] {true, false}) {
+            MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, true, allowRead)));
+            Io ctlModel = send(in, MmsTestPdus.read(90, "XCBR1$CF$Pos$ctlModel"));
+            assertThat(ctlModel.forwarded()).as("allow_read %s", allowRead).isEqualTo(allowRead);
+            if (!allowRead) {
+                assertThat(failureCodes(ctlModel)).containsExactly(10L);
+            }
+            for (String item : new String[] {"XCBR1$CO$Pos", "XCBR1$CO$Pos$Oper"}) {
+                assertThat(
+                                send(in, MmsTestPdus.getVariableAccessAttributes(91, LD, item))
+                                        .forwarded())
+                        .as(item)
+                        .isTrue();
+            }
+        }
+        // set-up lookups are not control requests: no write violation is reported for them
+        assertThat(evaluated).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- Services as switches
+
+    @Test
+    void reportControlWritesPassAsAWholeWhenAllowed() throws IOException {
         MmsRequestInspector in =
                 inspector(rules("DENY", services(true, false, false), object(XCBR, false, true)));
-        // the whole RCB structure (contains DatSet) and a non-string DatSet: denied right away
-        Io whole =
-                down(
-                        in,
-                        MmsTestPdus.write(
-                                50,
-                                "LLN0$BR$brcb01",
-                                MmsTestPdus.visibleString("RelayIEDPROT/LLN0$X")));
-        assertThat(whole.forwarded()).isFalse();
-        assertThat(failureCodes(whole)).containsExactly(3L);
-        Io notAString =
-                down(in, MmsTestPdus.write(50, "LLN0$BR$brcb01$DatSet", MmsTestPdus.bool(true)));
-        assertThat(notAString.forwarded()).isFalse();
-        assertThat(failureCodes(notAString)).containsExactly(3L);
-
-        // a changed DatSet: the IED is asked for the current value; the write never reaches it
-        for (String item : new String[] {"LLN0$BR$brcb01$DatSet", "LLN0$RP$urcb01$datset"}) {
-            byte[] write =
-                    MmsTestPdus.write(50, item, MmsTestPdus.visibleString("RelayIEDPROT/LLN0$X"));
-            Io io = send(in, write);
-            assertThat(io.down).as(item).isEmpty();
-            assertThat(io.up).as(item).hasSize(1);
-            var read = (MmsCodec.ConfirmedRequest) MmsCodec.decode(io.up.get(0));
-            assertThat(read.service()).isEqualTo(MmsCodec.Service.READ);
-            assertThat(read.invokeId()).isEqualTo(50);
-            assertThat(read.variables()).containsExactly(new MmsCodec.Variable(LD, item, false));
-            Io answer =
-                    upstream(
-                            in,
-                            MmsTestPdus.readResponse(
-                                    50, MmsTestPdus.visibleString("RelayIEDPROT/LLN0$Events")));
-            assertThat(answer.up).as(item).isEmpty();
-            assertThat(failureCodes(answer)).as(item).containsExactly(3L);
-        }
         for (String item :
                 new String[] {
                     "LLN0$BR$brcb01$RptEna",
-                    "LLN0$BR$brcb01$TrgOps",
-                    "LLN0$BR$brcb01$IntgPd",
-                    "LLN0$BR$brcb01$GI"
+                    "XCBR1$RP$urcb01$RptEna",
+                    "MMXU1$RP$urcb01$RptEna", // no allow_read needed
+                    "LLN0$RP$urcb01$DatSet", // no data set special case
+                    "LLN0$BR$brcb01"
                 }) {
-            Io io = down(in, MmsTestPdus.write(51, item, MmsTestPdus.bool(true)));
-            assertThat(io.up).as(item).hasSize(1);
-            assertThat(MmsCodec.decode(io.up.get(0)))
-                    .isInstanceOfSatisfying(
-                            MmsCodec.ConfirmedRequest.class,
-                            r -> assertThat(r.service()).isEqualTo(MmsCodec.Service.WRITE));
-        }
-        // nothing filtered: DatSet may be written, no check
-        MmsRequestInspector open = inspector(rules("ALLOW", services(true, false, false)));
-        byte[] write =
-                MmsTestPdus.write(52, "LLN0$BR$brcb01$DatSet", MmsTestPdus.visibleString("x"));
-        Io direct = down(open, write);
-        assertThat(direct.up).containsExactly(write);
-    }
-
-    @Test
-    void unchangedRcbDataSetIsForwardedAfterTheIedConfirmedIt() throws IOException {
-        MmsRequestInspector in =
-                inspector(rules("DENY", services(true, false, false), object(XCBR, false, true)));
-        String current = "RelayIEDPROT/LLN0$Events";
-        // same octets, and the IEC form with '.' between LN and data set name
-        for (String written : new String[] {current, "RelayIEDPROT/LLN0.Events"}) {
-            byte[] write =
-                    MmsTestPdus.write(
-                            60, "LLN0$BR$brcb01$DatSet", MmsTestPdus.visibleString(written));
-            assertThat(send(in, write).up).hasSize(1); // the proxy's Read
-            Io answer =
-                    upstream(in, MmsTestPdus.readResponse(60, MmsTestPdus.visibleString(current)));
-            assertThat(answer.down).as(written).isEmpty();
-            assertThat(answer.up).as(written).hasSize(1);
-            assertThat(answer.up.get(0)).as(written).isSameAs(write); // forwarded unchanged
-            // the IED's Write response reaches the client (entry now stands for the Write)
-            byte[] writeResponse = MmsCodec.writeDenied(60, 1);
-            assertThat(up(in, writeResponse)).containsExactly(writeResponse);
-        }
-    }
-
-    @Test
-    void rcbDataSetCheckFailsClosed() throws IOException {
-        MmsRequestInspector in =
-                inspector(rules("DENY", services(true, false, false), object(XCBR, false, true)));
-        String current = "RelayIEDPROT/LLN0$Events";
-        byte[][] answers = {
-            // other case, other or missing LD prefix, trailing octet: count as a change
-            MmsTestPdus.readResponse(61, MmsTestPdus.visibleString("relayiedprot/LLN0$Events")),
-            MmsTestPdus.readResponse(61, MmsTestPdus.visibleString("OtherLD/LLN0$Events")),
-            MmsTestPdus.readResponse(61, MmsTestPdus.visibleString("LLN0$Events")),
-            MmsTestPdus.readResponse(61, MmsTestPdus.visibleString(current + "\0")),
-            // failure, other type, too many results, IED error, other service, IED reject
-            MmsTestPdus.readResponse(61, (com.beanit.iec61850bean.internal.mms.asn1.Data) null),
-            MmsTestPdus.readResponse(61, MmsTestPdus.integer(1)),
-            MmsTestPdus.readResponse(
-                    61, MmsTestPdus.visibleString(current), MmsTestPdus.visibleString(current)),
-            MmsCodec.serviceErrorDenied(61, "no"),
-            MmsCodec.writeDenied(61, 1),
-            MmsTestPdus.reject(61)
-        };
-        for (byte[] answer : answers) {
-            byte[] write =
-                    MmsTestPdus.write(
-                            61, "LLN0$BR$brcb01$DatSet", MmsTestPdus.visibleString(current));
-            assertThat(send(in, write).up).hasSize(1);
-            Io io = upstream(in, answer);
-            assertThat(io.up).isEmpty();
-            // the client gets the same denial as for a changed DatSet, never the IED's PDU
-            assertThat(failureCodes(io)).containsExactly(3L);
-        }
-        // and the invokeID is free again afterwards
-        assertThat(down(in, MmsTestPdus.read(61, "XCBR1$ST$Pos")).forwarded()).isTrue();
-    }
-
-    @Test
-    void multiItemRcbWriteChecksOnlyDatSetAndCountsTheRateLimitOnce() throws IOException {
-        Iec61850PointRuleConfig xcbr = object(XCBR, true, true);
-        xcbr.setWrite(limit(1));
-        MmsRequestInspector in = inspector(rules("DENY", services(true, false, false), xcbr));
-        String current = "RelayIEDPROT/LLN0$Events";
-        com.beanit.iec61850bean.internal.mms.asn1.VariableDefs.SEQUENCE[] rcbItems = {
-            MmsTestPdus.var("LLN0$RP$urcb01$RptID"),
-            MmsTestPdus.var("LLN0$RP$urcb01$DatSet"),
-            MmsTestPdus.var("LLN0$RP$urcb01$IntgPd"),
-            MmsTestPdus.var("XCBR1$CO$Pos$Oper")
-        };
-        Data ctl = MmsTestPdus.control(MmsTestPdus.bool(true));
-
-        // libiec61850 setRCBValues style: several RCB attributes plus (here) an Oper item
-        byte[] changed =
-                MmsTestPdus.write(
-                        70,
-                        rcbItems,
-                        MmsTestPdus.visibleString("rpt"),
-                        MmsTestPdus.visibleString("RelayIEDPROT/LLN0$Other"),
-                        MmsTestPdus.unsigned(1000),
-                        ctl);
-        Io io = send(in, changed);
-        var read = (MmsCodec.ConfirmedRequest) MmsCodec.decode(io.up.get(0));
-        assertThat(read.variables())
-                .containsExactly(new MmsCodec.Variable(LD, "LLN0$RP$urcb01$DatSet", false));
-        Io denied = upstream(in, MmsTestPdus.readResponse(70, MmsTestPdus.visibleString(current)));
-        assertThat(denied.up).isEmpty();
-        assertThat(failureCodes(denied)).containsExactly(3L, 3L, 3L, 3L);
-
-        // the denied write cost no rate-limit budget: an unchanged one passes and uses it once
-        byte[] unchanged =
-                MmsTestPdus.write(
-                        71,
-                        rcbItems,
-                        MmsTestPdus.visibleString("rpt"),
-                        MmsTestPdus.visibleString(current),
-                        MmsTestPdus.unsigned(1000),
-                        ctl);
-        assertThat(send(in, unchanged).up).hasSize(1);
-        Io allowed = upstream(in, MmsTestPdus.readResponse(71, MmsTestPdus.visibleString(current)));
-        assertThat(allowed.up).containsExactly(unchanged);
-        in.onUpstreamPdu(MmsCodec.writeDenied(71, 4), b -> {}, b -> {});
-
-        // budget (1) used up by exactly that write
-        Io limited = down(in, MmsTestPdus.write(72, "XCBR1$CO$Pos$Oper", ctl));
-        assertThat(limited.forwarded()).isFalse();
-    }
-
-    @Test
-    void datSetReferencesDifferOnlyInTheLnSeparator() {
-        assertThat(MmsRequestInspector.sameDataSetReference("LD/LLN0$DS1", "LD/LLN0$DS1")).isTrue();
-        assertThat(MmsRequestInspector.sameDataSetReference("LD/LLN0$DS1", "LD/LLN0.DS1")).isTrue();
-        assertThat(MmsRequestInspector.sameDataSetReference("", "")).isTrue();
-        for (String other :
-                new String[] {
-                    "LD/LLN0$ds1", "ld/LLN0$DS1", "LLN0$DS1", "LD.LLN0$DS1", "", "LD/LLN0$DS1 "
-                }) {
-            assertThat(MmsRequestInspector.sameDataSetReference("LD/LLN0$DS1", other))
-                    .as(other)
-                    .isFalse();
-        }
-    }
-
-    // ---------------------------------------------------------------- continueAfter
-
-    @Test
-    void hiddenContinueAfterIsRefusedAlikeWhetherOrNotTheNameExists() throws IOException {
-        MmsRequestInspector in =
-                inspector(
-                        rules(
-                                "DENY",
-                                services(false, false, false, "ST"),
-                                object(XCBR, false, true)));
-        // hidden LN (existing and made-up names), unreadable FC in a visible LN, unparsable
-        byte[] reference = null;
-        for (String after :
-                new String[] {"MMXU1$MX$TotW", "MMXU1", "NOPE1$MX$X", "XCBR1$CF$Pos", "XCBR1$$X"}) {
-            Io io = send(in, MmsTestPdus.getNameList(80, 0, LD, after));
-            assertThat(io.forwarded()).as(after).isFalse();
-            assertThat(accessErrorCode(io)).as(after).isEqualTo(2);
-            if (reference == null) {
-                reference = io.down.get(0);
-            }
-            assertThat(io.down.get(0)).as(after).isEqualTo(reference); // identical answer
-        }
-        // visible names (any case) are forwarded to the IED unchanged
-        for (String after : new String[] {"XCBR1$ST$Pos", "xcbr1$st$pos", "LLN0", "XCBR1"}) {
-            byte[] request = MmsTestPdus.getNameList(81, 0, LD, after);
-            Io io = down(in, request);
-            assertThat(io.up).as(after).containsExactly(request);
-        }
-        // data set names: Logical Node only
-        assertThat(down(in, MmsTestPdus.getNameList(82, 2, LD, "XCBR1$DS2")).forwarded()).isTrue();
-        Io hiddenDs = down(in, MmsTestPdus.getNameList(82, 2, LD, "MMXU1$DS3"));
-        assertThat(hiddenDs.forwarded()).isFalse();
-        assertThat(accessErrorCode(hiddenDs)).isEqualTo(2);
-
-        // without filtering every continueAfter is the IED's business
-        MmsRequestInspector open = inspector(rules("ALLOW", null));
-        assertThat(down(open, MmsTestPdus.getNameList(83, 0, LD, "MMXU1$MX$TotW")).forwarded())
-                .isTrue();
-    }
-
-    @Test
-    void proxyContinuationCarriesTheIedsOctetsUnchanged() throws IOException {
-        MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
-        send(in, MmsTestPdus.getNameList(84, 0, LD, null));
-        List<byte[]> toClient = new ArrayList<>();
-        List<byte[]> toIed = new ArrayList<>();
-        // last name has an octet outside the Identifier set (hidden): 0xE9
-        in.onUpstreamPdu(
-                MmsCodec.nameListResponse(84, List.of("MMXU1", "MMXU1\u00e9"), true),
-                toClient::add,
-                toIed::add);
-        assertThat(toClient).isEmpty();
-        assertThat(
-                        MmsTestPdus.decode(toIed.get(0))
-                                .getConfirmedRequestPDU()
-                                .getService()
-                                .getGetNameList()
-                                .getContinueAfter()
-                                .value)
-                .containsExactly('M', 'M', 'X', 'U', '1', (byte) 0xE9);
-    }
-
-    // ---------------------------------------------------------------- write-only control objects
-
-    @Test
-    void writeOnlyControlObjectCanBeSetUpByLibiec61850() throws IOException {
-        // allow_write without allow_read, LN hidden, FC CF not readable either
-        MmsRequestInspector in =
-                inspector(
-                        rules(
-                                "DENY",
-                                services(false, true, false, "ST"),
-                                object(XCBR, true, false)));
-        // ControlObjectClient_create: Read LN$CF$DO$ctlModel, GetVariableAccessAttributes LN$CO$DO
-        for (String item : new String[] {"XCBR1$CF$Pos$ctlModel", "xcbr1$cf$pos$CTLMODEL"}) {
-            assertThat(down(in, MmsTestPdus.read(90, item)).forwarded()).as(item).isTrue();
-        }
-        for (String item :
-                new String[] {
-                    "XCBR1$CO$Pos", "xcbr1$co$POS", "XCBR1$CO$Pos$Oper", "XCBR1$CO$Pos$Oper$ctlVal"
-                }) {
-            assertThat(down(in, MmsTestPdus.getVariableAccessAttributes(91, LD, item)).forwarded())
+            assertThat(send(in, MmsTestPdus.write(42, item, MmsTestPdus.bool(true))).forwarded())
                     .as(item)
                     .isTrue();
         }
-        // everything else of the hidden LN stays hidden
-        for (String item :
-                new String[] {
-                    "XCBR1$CF$Pos$sboTimeout",
-                    "XCBR1$CF$Pos",
-                    "XCBR1$CF$Pos$ctlModel$x",
-                    "XCBR1$ST$Pos$stVal",
-                    "XCBR1$CF$Other$ctlModel"
-                }) {
-            Io io = down(in, MmsTestPdus.read(92, item));
-            assertThat(io.forwarded()).as(item).isFalse();
-            assertThat(failureCodes(io)).as(item).containsExactly(10L);
-        }
-        for (String item : new String[] {"XCBR1", "XCBR1$CO", "XCBR1$CF$Pos", "XCBR1$ST$Pos"}) {
-            Io io = down(in, MmsTestPdus.getVariableAccessAttributes(93, LD, item));
-            assertThat(io.forwarded()).as(item).isFalse();
-            assertThat(accessErrorCode(io)).as(item).isEqualTo(2);
-        }
-        // objects whose rule does not allow writing get the hidden-object answer
-        Io other = down(in, MmsTestPdus.getVariableAccessAttributes(94, LD, "XCBR2$CO$Pos"));
-        assertThat(other.forwarded()).isFalse();
-        assertThat(accessErrorCode(other)).isEqualTo(2);
-        Io otherCtlModel = down(in, MmsTestPdus.read(95, "XCBR2$CF$Pos$ctlModel"));
-        assertThat(otherCtlModel.forwarded()).isFalse();
-        assertThat(failureCodes(otherCtlModel)).containsExactly(10L);
-        // set-up lookups are not control requests: no write violation is reported for them
-        assertThat(evaluated).isEmpty();
-        // ctlModel of a hidden LN cannot become a data set member (reported values)
+        // other FCs stay denied even with allow_reports
         assertThat(
-                        down(
-                                        in,
-                                        MmsTestPdus.defineNamedVariableList(
-                                                96,
-                                                MmsTestPdus.aaName("ds"),
-                                                "XCBR1$CF$Pos$ctlModel"))
+                        send(in, MmsTestPdus.write(44, "LLN0$SP$x$y", MmsTestPdus.bool(true)))
                                 .forwarded())
                 .isFalse();
+        assertThat(evaluated).isEmpty();
     }
 
-    // ---------------------------------------------------------------- Dynamic data sets
-
     @Test
-    void dataSetMembersMustPassTheReadCheck() throws IOException {
+    void definingADataSetOnlyDeniesControlSafetyViolations() throws IOException {
         MmsRequestInspector in =
-                inspector(
-                        rules(
-                                "DENY",
-                                services(false, true, false, "ST", "MX"),
-                                object(XCBR, true, true)));
+                inspector(rules("DENY", services(false, true, false), object(XCBR, false, true)));
         var name = MmsTestPdus.domainName(LD, "LLN0$New");
-        assertThat(
-                        down(in, MmsTestPdus.defineNamedVariableList(60, name, "XCBR1$ST$Pos"))
-                                .forwarded())
-                .isTrue();
-        assertThat(
-                        down(
-                                        in,
-                                        MmsTestPdus.defineNamedVariableList(
-                                                60, MmsTestPdus.aaName("New"), "XCBR1$ST$Pos"))
-                                .forwarded())
-                .isTrue();
+        for (var listName :
+                new Object[] {name, MmsTestPdus.aaName("New"), MmsTestPdus.vmdName("New")}) {
+            for (String member :
+                    new String[] {"XCBR1$ST$Pos", "MMXU1$MX$TotW", "XCBR1$CF$Pos$ctlModel"}) {
+                assertThat(
+                                send(
+                                                in,
+                                                MmsTestPdus.defineNamedVariableList(
+                                                        60,
+                                                        (com.beanit.iec61850bean.internal.mms.asn1
+                                                                        .ObjectName)
+                                                                listName,
+                                                        member))
+                                        .forwarded())
+                        .as(member)
+                        .isTrue();
+            }
+        }
         for (String member :
                 new String[] {
                     "XCBR1", // whole LN (structural, contains SBO)
                     "XCBR1$CO$Pos", // structural CO
                     "XCBR1$CO$Pos$SBO", // control objects are never members
-                    "MMXU1$MX$TotW", // hidden LN
-                    "XCBR1$CF$Pos$ctlModel", // FC not readable
+                    "xcbr1$co$pos$sbo",
                     "XCBR1$ST$Pos\0" // invalid identifier
                 }) {
-            Io io = down(in, MmsTestPdus.defineNamedVariableList(61, name, member));
+            Io io = send(in, MmsTestPdus.defineNamedVariableList(61, name, member));
             assertThat(io.forwarded()).as(member).isFalse();
+            assertThat(accessErrorCode(io)).as(member).isEqualTo(3);
         }
-        // the data set itself must not be placed in a hidden LN, nor be VMD-specific
+        // one bad member denies the whole Define
         assertThat(
-                        down(
+                        send(
                                         in,
                                         MmsTestPdus.defineNamedVariableList(
-                                                62,
-                                                MmsTestPdus.domainName(LD, "MMXU1$New"),
-                                                "XCBR1$ST$Pos"))
-                                .forwarded())
-                .isFalse();
-        assertThat(
-                        down(
-                                        in,
-                                        MmsTestPdus.defineNamedVariableList(
-                                                62, MmsTestPdus.vmdName("New"), "XCBR1$ST$Pos"))
+                                                62, name, "XCBR1$ST$Pos", "XCBR1$CO$Pos$SBO"))
                                 .forwarded())
                 .isFalse();
         assertThat(evaluated).isEmpty(); // no Select was evaluated for the SBO member
     }
 
     @Test
-    void deleteNamedVariableListChecksNamesAndDeniesNonSpecificScopes() throws IOException {
+    void deleteNamedVariableListIsAPlainSwitch() throws IOException {
+        var visible = MmsTestPdus.domainName(LD, "XCBR1$DS");
+        MmsRequestInspector denied = inspector(rules("DENY", null, object(XCBR, false, true)));
+        assertThat(send(denied, MmsTestPdus.deleteNamedVariableList(70, 0L, visible)).forwarded())
+                .isFalse();
+
         MmsRequestInspector in =
                 inspector(rules("DENY", services(false, true, false), object(XCBR, false, true)));
-        var visible = MmsTestPdus.domainName(LD, "XCBR1$DS");
-        var hidden = MmsTestPdus.domainName(LD, "MMXU1$DS");
-        var own = MmsTestPdus.aaName("Mine");
-        assertThat(down(in, MmsTestPdus.deleteNamedVariableList(70, 0L, visible)).forwarded())
+        assertThat(send(in, MmsTestPdus.deleteNamedVariableList(70, 0L, visible)).forwarded())
                 .isTrue();
-        assertThat(
-                        down(in, MmsTestPdus.deleteNamedVariableList(70, null, visible, own))
-                                .forwarded())
-                .isTrue();
-        assertThat(
-                        down(in, MmsTestPdus.deleteNamedVariableList(71, 0L, visible, hidden))
-                                .forwarded())
-                .isFalse();
-        assertThat(
-                        down(
-                                        in,
-                                        MmsTestPdus.deleteNamedVariableList(
-                                                71, 0L, MmsTestPdus.vmdName("x")))
-                                .forwarded())
-                .isFalse();
-        assertThat(down(in, MmsTestPdus.deleteNamedVariableList(71, 0L)).forwarded()).isFalse();
-        // aa-specific (1), domain (2) and vmd (3): "delete all", denied
         for (long scope : new long[] {1, 2, 3}) {
-            Io io = down(in, MmsTestPdus.deleteNamedVariableList(72, scope));
-            assertThat(io.forwarded()).as("scope %d", scope).isFalse();
-            assertThat(accessErrorCode(io)).isEqualTo(3);
+            assertThat(send(in, MmsTestPdus.deleteNamedVariableList(72, scope)).forwarded())
+                    .as("scope %d", scope)
+                    .isTrue();
+        }
+    }
+
+    // ---------------------------------------------------------------- invokeID canonical form
+
+    @Test
+    void invokeIdsInCanonicalFormAreForwardedUnchanged() throws IOException {
+        MmsRequestInspector in = inspector(rules("ALLOW", null));
+        for (long id : new long[] {0, 0x7F, 0x80, 0xFF, 0x8000_0000L, 0xFFFF_FFFFL}) {
+            byte[] pdu = MmsTestPdus.read(id, "XCBR1$ST$Pos");
+            assertThat(send(in, pdu).up).as("invokeID %d", id).containsExactly(pdu);
         }
     }
 
@@ -1245,14 +617,11 @@ class MmsPolicyInspectorTest {
     }
 
     private static Iec61850ServicesConfig services(
-            boolean reports, boolean datasets, boolean files, String... readableFcs) {
+            boolean reports, boolean datasets, boolean files) {
         Iec61850ServicesConfig s = new Iec61850ServicesConfig();
         s.setAllowReports(reports);
         s.setAllowDynamicDatasets(datasets);
         s.setAllowFiles(files);
-        if (readableFcs.length > 0) {
-            s.setReadableFcs(List.of(readableFcs));
-        }
         return s;
     }
 
@@ -1283,42 +652,15 @@ class MmsPolicyInspectorTest {
         return l;
     }
 
-    /**
-     * Feeds one PDU through the inspector; a forwarded request is completed by an IED error
-     * response right away, so its invokeID is free again.
-     */
+    /** Feeds one PDU through the inspector. */
     private static Io down(MmsRequestInspector in, byte[] pdu) throws IOException {
-        Io io = send(in, pdu);
-        if (io.forwarded()
-                && MmsCodec.decode(io.up.get(0)) instanceof MmsCodec.ConfirmedRequest request) {
-            in.onUpstreamPdu(
-                    MmsCodec.serviceErrorDenied(request.invokeId(), "test"), b -> {}, b -> {});
-        }
-        return io;
+        return send(in, pdu);
     }
 
-    /** Feeds one PDU through the inspector; a forwarded request stays outstanding. */
     private static Io send(MmsRequestInspector in, byte[] pdu) throws IOException {
         Io io = new Io();
         in.onDownstreamPdu(pdu, io.up::add, io.down::add);
         return io;
-    }
-
-    /**
-     * Feeds one upstream PDU through the inspector: {@code up} towards the IED, {@code down} to the
-     * client.
-     */
-    private static Io upstream(MmsRequestInspector in, byte[] pdu) throws IOException {
-        Io io = new Io();
-        in.onUpstreamPdu(pdu, io.down::add, io.up::add);
-        return io;
-    }
-
-    /** What the client receives for one upstream PDU. */
-    private static List<byte[]> up(MmsRequestInspector in, byte[] pdu) throws IOException {
-        List<byte[]> toClient = new ArrayList<>();
-        in.onUpstreamPdu(pdu, toClient::add, b -> {});
-        return toClient;
     }
 
     private static List<Long> failureCodes(Io io) {

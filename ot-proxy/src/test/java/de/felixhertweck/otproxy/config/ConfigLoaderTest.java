@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import de.felixhertweck.otproxy.protocol.iec61850.mms.MmsSessionLimits;
 import org.junit.jupiter.api.Test;
 
 class ConfigLoaderTest {
@@ -256,7 +255,6 @@ class ConfigLoaderTest {
         assertThat(services.isAllowReports()).isFalse();
         assertThat(services.isAllowDynamicDatasets()).isFalse();
         assertThat(services.isAllowFiles()).isFalse();
-        assertThat(services.getReadableFcs()).isNull();
         assertThat(load(YAML).getRules().getIec61850Services().isAllowFiles()).isFalse();
     }
 
@@ -272,13 +270,11 @@ class ConfigLoaderTest {
                             allow_reports: true
                             allow_dynamic_datasets: true
                             allow_files: true
-                            readable_fcs: [ST, MX]
                         """);
         Iec61850ServicesConfig services = config.getRules().getIec61850Services();
         assertThat(services.isAllowReports()).isTrue();
         assertThat(services.isAllowDynamicDatasets()).isTrue();
         assertThat(services.isAllowFiles()).isTrue();
-        assertThat(services.getReadableFcs()).containsExactly("ST", "MX");
     }
 
     @Test
@@ -326,22 +322,12 @@ class ConfigLoaderTest {
     }
 
     @Test
-    void sessionLimitsDefaultToDocumentedValues() {
-        ListenConfig listen = load(IEC_YAML).getProxy().getListen();
-        assertThat(listen.getMaxSessions()).isEqualTo(8);
-        assertThat(listen.getMaxSessionsPerIp()).isEqualTo(4);
-        assertThat(listen.getIdleTimeoutSeconds()).isZero(); // off: quiet report subscriptions
-        assertThat(listen.getHandshakeTimeoutSeconds()).isEqualTo(10);
-        assertThat(listen.getMaxHandshakes()).isEqualTo(16);
-        assertThat(listen.getMaxHandshakesPerIp()).isEqualTo(4);
-        MmsSessionLimits limits = MmsSessionLimits.from(listen);
-        assertThat(limits.idleTimeoutEnabled()).isFalse();
-        assertThat(limits.handshakeTimeout()).isEqualTo(java.time.Duration.ofSeconds(10));
-        assertThat(limits.transportConnectionCap()).isEqualTo(8 + 2 * 16);
+    void maxSessionsDefaultsToEight() {
+        assertThat(load(IEC_YAML).getProxy().getListen().getMaxSessions()).isEqualTo(8);
     }
 
     @Test
-    void parsesSessionLimits() {
+    void parsesMaxSessions() {
         ListenConfig listen =
                 load("""
                 protocol: iec61850
@@ -349,79 +335,10 @@ class ConfigLoaderTest {
                   listen:
                     port: 10102
                     max_sessions: 3
-                    max_sessions_per_ip: 1
-                    idle_timeout_seconds: 0
-                    handshake_timeout_seconds: 5
-                    max_handshakes: 6
-                    max_handshakes_per_ip: 2
                 """)
                         .getProxy()
                         .getListen();
         assertThat(listen.getMaxSessions()).isEqualTo(3);
-        assertThat(listen.getMaxSessionsPerIp()).isEqualTo(1);
-        assertThat(listen.getIdleTimeoutSeconds()).isZero();
-        MmsSessionLimits limits = MmsSessionLimits.from(listen);
-        assertThat(limits.idleTimeoutEnabled()).isFalse();
-        assertThat(limits.maxSessionsPerIp()).isEqualTo(1);
-        assertThat(limits.handshakeTimeout()).isEqualTo(java.time.Duration.ofSeconds(5));
-        assertThat(limits.maxHandshakes()).isEqualTo(6);
-        assertThat(limits.maxHandshakesPerIp()).isEqualTo(2);
-    }
-
-    @Test
-    void sessionCapsBelowOneAreRejected() {
-        ListenConfig listen = new ListenConfig();
-        listen.setMaxSessionsPerIp(0);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> MmsSessionLimits.from(listen))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void negativeIdleTimeoutIsRejectedNotClampedToOff() {
-        ListenConfig listen =
-                load("""
-                protocol: iec61850
-                proxy:
-                  listen:
-                    port: 10102
-                    idle_timeout_seconds: -1
-                """)
-                        .getProxy()
-                        .getListen();
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> MmsSessionLimits.from(listen))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("idle_timeout_seconds");
-    }
-
-    @Test
-    void handshakeLimitsOutOfRangeAreRejected() {
-        java.util.List<java.util.function.Consumer<ListenConfig>> invalid =
-                java.util.List.of(
-                        l -> l.setHandshakeTimeoutSeconds(0),
-                        l -> l.setHandshakeTimeoutSeconds(-5),
-                        l -> l.setMaxHandshakes(0),
-                        l -> l.setMaxHandshakesPerIp(0));
-        for (var change : invalid) {
-            ListenConfig listen = new ListenConfig();
-            change.accept(listen);
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> MmsSessionLimits.from(listen))
-                    .isInstanceOf(IllegalArgumentException.class);
-        }
-    }
-
-    @Test
-    void handshakeTimeoutBelowOneMillisecondIsRejected() {
-        // josistack would read 0 ms as "wait forever"
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                        () ->
-                                new MmsSessionLimits(
-                                        8,
-                                        4,
-                                        java.time.Duration.ZERO,
-                                        java.time.Duration.ofNanos(500_000),
-                                        16,
-                                        4))
-                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private ProxyConfig load(String yaml) {

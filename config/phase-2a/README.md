@@ -51,11 +51,12 @@ The default `proxy-config.yml` keeps `SIP1CB1/XCBR1.Pos` status-only (`allow_wri
 allows operates on the control path `SIP1CB1/CSWI1.Pos` with a rate limit of one operate per 10 s
 (Variant B in the file); Variant A blocks all operates.
 
-The read allow-list names every data-carrying Logical Node, so no Logical Node is hidden: the full
-21-LD topology stays enumerable and readable, same as Phase 2b.
+The read allow-list names every data-carrying Logical Node, so all of them stay readable and the
+full 21-LD topology stays enumerable, same as Phase 2b. The proxy checks requests only; it never
+changes what the IED answers.
 
-How the proxy checks requests, and all optional settings with their defaults (session and
-handshake limits, IEC 61850 services, OSI addressing), are described in
+How the proxy checks requests, and all optional settings with their defaults (session limit,
+IEC 61850 services, OSI addressing), are described in
 [ot-proxy/README.md](../../ot-proxy/README.md).
 
 ## 3. Configure the Task

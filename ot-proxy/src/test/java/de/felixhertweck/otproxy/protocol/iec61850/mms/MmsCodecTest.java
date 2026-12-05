@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 
-/** Canonical-form checks of the codec: invokeIDs, BOOLEAN tolerance, identifiers, peeking. */
+/** Canonical-form checks of the codec: invokeIDs, BOOLEAN tolerance, identifiers. */
 class MmsCodecTest {
 
     private static byte[] bytes(int... b) {
@@ -123,26 +123,6 @@ class MmsCodecTest {
         }
         assertThat(MmsReferenceMapper.fromMms("LD", "LLN0\0$ST$Mod")).isEmpty();
         assertThat(MmsReferenceMapper.fromMms("L$D", "LLN0$ST$Mod")).isEmpty();
-    }
-
-    @Test
-    void peekReadsServiceTagAndRejectInvokeId() {
-        var read = MmsCodec.peekUpstream(MmsTestPdus.readResponse(300));
-        assertThat(read.kind()).isEqualTo(MmsCodec.UpstreamKind.CONFIRMED_RESPONSE);
-        assertThat(read.invokeId()).hasValue(300);
-        assertThat(read.serviceTag()).hasValue(MmsCodec.Service.READ.responseTag());
-
-        var nameList =
-                MmsCodec.peekUpstream(MmsCodec.nameListResponse(1, java.util.List.of(), false));
-        assertThat(nameList.serviceTag()).hasValue(MmsCodec.Service.GET_NAME_LIST.responseTag());
-
-        var reject = MmsCodec.peekUpstream(MmsTestPdus.reject(0xFFFF_FFFFL));
-        assertThat(reject.kind()).isEqualTo(MmsCodec.UpstreamKind.REJECT);
-        assertThat(reject.invokeId()).hasValue(0xFFFF_FFFFL);
-
-        var own = MmsCodec.peekUpstream(MmsCodec.rejectInvalidInvokeId());
-        assertThat(own.kind()).isEqualTo(MmsCodec.UpstreamKind.REJECT);
-        assertThat(own.invokeId()).isEmpty();
     }
 
     private static int indexOf(byte[] b, int... pattern) {

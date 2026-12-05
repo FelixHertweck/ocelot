@@ -451,17 +451,13 @@ class MmsRequestInspectorTest {
     }
 
     @Test
-    void namedVariableListIsDenied() throws IOException {
+    void writeViaNamedVariableListIsDenied() throws IOException {
         MmsRequestInspector in = inspector(object(true, null, null));
         Outcome w =
                 run(in, MmsTestPdus.writeNamedList(8, MmsTestPdus.control(MmsTestPdus.bool(true))));
         assertThat(w.forwarded()).isFalse();
         // No item list to answer item-wise: a ConfirmedError with the same invokeID.
         assertDeniedError(w, 8);
-
-        Outcome r = run(in, MmsTestPdus.readNamedList(8));
-        assertThat(r.forwarded()).isFalse();
-        assertDeniedError(r, 8);
     }
 
     // --- Multi-item ---
@@ -619,20 +615,10 @@ class MmsRequestInspectorTest {
         return run(in, MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(ctlVal)));
     }
 
-    /**
-     * Feeds one PDU through the inspector. A forwarded request is then completed by an IED error
-     * response, so that its invokeID is free again (every forwarded request stays outstanding until
-     * answered).
-     */
     private static Outcome run(MmsRequestInspector inspector, byte[] pdu) throws IOException {
         List<byte[]> up = new ArrayList<>();
         List<byte[]> down = new ArrayList<>();
         inspector.onDownstreamPdu(pdu, up::add, down::add);
-        if (!up.isEmpty()
-                && MmsCodec.decode(up.get(0)) instanceof MmsCodec.ConfirmedRequest request) {
-            inspector.onUpstreamPdu(
-                    MmsCodec.serviceErrorDenied(request.invokeId(), "test"), b -> {}, b -> {});
-        }
         return new Outcome(up, down);
     }
 

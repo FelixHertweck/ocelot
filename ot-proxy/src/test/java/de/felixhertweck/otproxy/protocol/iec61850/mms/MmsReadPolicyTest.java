@@ -9,7 +9,7 @@ import de.felixhertweck.otproxy.config.Iec61850PointRuleConfig;
 import de.felixhertweck.otproxy.config.RulesConfig;
 import org.junit.jupiter.api.Test;
 
-/** Logical Node visibility keeps the semantics of the former {@code Iec61850ModelFilter}. */
+/** Which Logical Nodes a client may read (request side only). */
 class MmsReadPolicyTest {
 
     private static final String LD = "RelayIEDPROT";
@@ -34,56 +34,56 @@ class MmsReadPolicyTest {
     }
 
     @Test
-    void denyByDefaultShowsOnlyAllowReadLogicalNodesPlusSystemNodes() {
+    void denyByDefaultReadsOnlyAllowReadLogicalNodesPlusSystemNodes() {
         MmsReadPolicy p = MmsReadPolicy.from(rules("DENY", LD + "/XCBR1.Pos"));
-        assertThat(p.isLnHidden(LD, "XCBR1")).isFalse();
-        assertThat(p.isLnHidden(LD, "LLN0")).isFalse();
-        assertThat(p.isLnHidden(LD, "LPHD1")).isFalse();
-        assertThat(p.isLnHidden(LD, "MMXU1")).isTrue();
-        assertThat(p.isLnHidden("OtherLD", "XCBR1")).isTrue();
+        assertThat(p.defaultAllows()).isFalse();
+        assertThat(p.isLnReadable(LD, "XCBR1")).isTrue();
+        assertThat(p.isLnReadable(LD, "LLN0")).isTrue();
+        assertThat(p.isLnReadable(LD, "LPHD1")).isTrue();
+        assertThat(p.isLnReadable(LD, "MMXU1")).isFalse();
+        assertThat(p.isLnReadable("OtherLD", "XCBR1")).isFalse();
     }
 
     @Test
     void allowReadOnOneDataObjectGrantsTheWholeLogicalNode() {
         MmsReadPolicy p = MmsReadPolicy.from(rules("DENY", LD + "/MMXU1.TotW"));
-        assertThat(p.isHidden(LD, "MMXU1$MX$Hz")).isFalse();
+        assertThat(p.isLnReadable(LD, "MMXU1")).isTrue();
     }
 
     @Test
-    void allowByDefaultHidesNothing() {
+    void allowByDefaultReadsEverything() {
         MmsReadPolicy p = MmsReadPolicy.from(rules("ALLOW"));
-        assertThat(p.isLnHidden(LD, "MMXU1")).isFalse();
-        assertThat(p.filters()).isFalse();
+        assertThat(p.defaultAllows()).isTrue();
+        assertThat(p.isLnReadable(LD, "MMXU1")).isTrue();
+        assertThat(MmsReadPolicy.permissive().defaultAllows()).isTrue();
     }
 
     @Test
-    void allowReadFalseRulesDoNotGrantVisibility() {
+    void allowReadFalseRulesDoNotGrantReads() {
         RulesConfig r = rules("DENY");
         Iec61850PointRuleConfig c = new Iec61850PointRuleConfig();
         c.setReference(LD + "/XCBR1.Pos");
         c.setAllowRead(false);
         r.setObjects(List.of(c));
-        assertThat(MmsReadPolicy.from(r).isLnHidden(LD, "XCBR1")).isTrue();
+        assertThat(MmsReadPolicy.from(r).isLnReadable(LD, "XCBR1")).isFalse();
     }
 
     @Test
-    void namesAreMatchedCaseInsensitivelyAndUnparsableNamesAreHidden() {
+    void namesAreMatchedCaseInsensitively() {
         MmsReadPolicy p = MmsReadPolicy.from(rules("DENY", LD + "/XCBR1.Pos"));
-        assertThat(p.isLnHidden(LD, "xcbr1")).isFalse();
-        assertThat(p.isLnHidden(LD.toLowerCase(), "XCBR1")).isFalse();
-        assertThat(p.isHidden(LD, "XCBR1$$Pos")).isTrue();
-        assertThat(p.isHidden(LD, "")).isTrue();
+        assertThat(p.isLnReadable(LD, "xcbr1")).isTrue();
+        assertThat(p.isLnReadable(LD.toLowerCase(), "XCBR1")).isTrue();
     }
 
     @Test
-    void onlyExactSystemLogicalNodesAreAlwaysVisible() {
+    void onlyExactSystemLogicalNodesAreAlwaysReadable() {
         MmsReadPolicy p = MmsReadPolicy.from(rules("DENY"));
         for (String ln : new String[] {"LLN0", "lln0", "LPHD", "LPHD1", "lphd12"}) {
-            assertThat(p.isLnHidden(LD, ln)).as(ln).isFalse();
+            assertThat(p.isLnReadable(LD, ln)).as(ln).isTrue();
         }
         for (String ln :
                 new String[] {"LLN0MMXU1", "LLN01", "XLLN0", "LPHD1MMXU1", "LPHDX", "MYLPHD1"}) {
-            assertThat(p.isLnHidden(LD, ln)).as(ln).isTrue();
+            assertThat(p.isLnReadable(LD, ln)).as(ln).isFalse();
         }
     }
 }
