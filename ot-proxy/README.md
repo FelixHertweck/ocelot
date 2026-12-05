@@ -121,7 +121,12 @@ proxy:
     # its own association to the IED, whose association slots are scarce.
     max_sessions: 8            # concurrent sessions in total (>= 1)
     max_sessions_per_ip: 4     # concurrent sessions per client IP (>= 1)
-    idle_timeout_seconds: 600  # close a session without any PDU in either direction (0 = off)
+    idle_timeout_seconds: 0    # close a session without any PDU in either direction (0 = off, >= 0)
+    # Handshake limits (IEC 61850 only; defaults shown): connections that have not completed the
+    # COTP + ACSE/MMS association yet.
+    handshake_timeout_seconds: 10  # absolute deadline from accept (>= 1)
+    max_handshakes: 16             # concurrent connections in the handshake (>= 1)
+    max_handshakes_per_ip: 4       # ... per client IP (>= 1)
   upstream:
     host: 192.168.1.20  # the real IED
     port: 102
@@ -168,8 +173,8 @@ rules:
 
 Anything the inspector does not fully understand (unknown service, undecodable or non-canonical
 BER, alternate access, named variable list in a write, ...) is **denied** (fail-closed). The only
-tolerated non-canonical encoding is a BOOLEAN TRUE sent as a non-zero octet other than `01` (e.g.
-`FF` from libiec61850); the original bytes are forwarded. Every MMS identifier (domain, item, data
+tolerated non-canonical encoding is a BOOLEAN TRUE sent as `FF` (DER, as libiec61850 sends it)
+instead of `01`; the original bytes are forwarded. Any other non-zero octet is denied. Every MMS identifier (domain, item, data
 set and continuation names) must consist of `[A-Za-z0-9_$]` only, so e.g. a NUL byte that a C-based
 IED would treat as the end of the name is denied. invokeIDs must be canonical Unsigned32 values
 (`0..2^32-1`); other requests are answered with an MMS Reject (`invalid-invokeID`). Names, including
@@ -182,12 +187,13 @@ with functional constraint `FC`; rule keys stay `LD/LN.DO`.
 | Write `LN$CO$DO$SBOw` | `allow_write`, `value_range`; not counted in the rate limit | same |
 | Write `LN$CO$DO$Cancel` | `allow_write` only | same |
 | Read `LN$CO$DO$SBO` (Select; exactly this path) | `allow_write` only; judged before Logical Node hiding, so write-only objects can be selected | Read-Response failure 3 (10 if the LN is hidden) |
+| Read `LN$CF$DO$ctlModel`, GetVariableAccessAttributes `LN$CO$DO[$...]` where the read policy hides them (hidden LN, FC `CF` not readable) | allowed if `allow_write` of `LD/LN.DO` allows it (control-object setup, e.g. libiec61850 `ControlObjectClient_create`); everything else of the LN stays hidden | as for a hidden item (10 / ServiceError access 2) |
 | Any other read in FC `CO` (`LN$CO`, `LN$CO$DO`, `Oper`/`SBOw`/`Cancel`, below `SBO`, sub-data objects) and reads of a whole `LN` | denied | Read-Response failure 3 (10 if the LN is hidden) |
-| Write FC `BR` / `RP` (report control blocks) | `allow_reports`; in a hidden Logical Node always denied; while reads are filtered, writing `DatSet` or a whole RCB is denied | failure 3, or 10 if hidden |
+| Write FC `BR` / `RP` (report control blocks) | `allow_reports`; in a hidden Logical Node always denied; while reads are filtered, a whole RCB is denied and `DatSet` only if it equals the IED's current value (see below) | failure 3 (every item), or 10 if hidden |
 | Write to any other FC (SP, SG, SE, CF, DC, ...) | denied | failure 3 |
 | Read of other items | Logical Node visible and FC readable; then read rate limit per data object (or LN) | failure 10 (`object-non-existent`) for hidden/unreadable, 3 for rate limit |
 | Read via named variable list (data set) | denied | ServiceError access 3 |
-| GetNameList (variables / data sets of a logical device) | allowed; hidden Logical Nodes and unreadable FCs are removed from the response | - |
+| GetNameList (variables / data sets of a logical device) | allowed; hidden Logical Nodes and unreadable FCs are removed from the response; a `continueAfter` that is itself hidden (same rule; data sets: LN only) is denied without asking the IED | ServiceError access 2 |
 | GetNameList (logical device list) | allowed, not filtered (every device has `LLN0`) | - |
 | GetVariableAccessAttributes | allowed unless the name is in a hidden LN / unreadable FC | ServiceError access 2 (`object-non-existent`) |
 | GetNamedVariableListAttributes | allowed; a data set with a hidden/unreadable member is replaced by an error | ServiceError access 2 |
@@ -213,14 +219,36 @@ further requests are denied) and re-encodes only responses that actually contain
 everything else is forwarded byte-identical. A request reusing an outstanding `invokeID` is
 denied; a response whose service does not match its request is replaced by an error; a response
 without an outstanding request is dropped. If a filtered page ends up empty while the IED reports
-`moreFollows` (absent means true), the proxy asks the IED for the next page itself.
+`moreFollows` (absent means true), the proxy asks the IED for the next page itself, behind the
+last name the IED returned (exactly its octets).
+
+**RCB `DatSet` while reads are filtered.** Pointing a report control block at another data set
+could select one with hidden members. Clients that configure an RCB (libiec61850 `setRCBValues`)
+send its current `DatSet` along, so the proxy holds such a Write back, reads `<rcb>$DatSet` from
+the IED with the client's `invokeID`, and forwards the original Write unchanged only if every
+written value equals the current one (same octets; `LD/LLN0$DS` and `LD/LLN0.DS` count as equal,
+any other difference such as case or the LD prefix does not). Otherwise, or if the read fails or
+is answered unexpectedly, the whole Write is denied as before. The other items of a multi-item
+Write are checked as usual; the write rate limit of its `Oper` items is applied once, after the
+check. Changing `DatSet` to another data set stays denied while reads are filtered.
 
 **Sessions.** Each client association gets its own upstream association. Associations beyond
 `max_sessions` or `max_sessions_per_ip` are refused (connection closed) before anything is opened
 towards the IED; set `max_sessions` below the IED's association limit to keep a slot free, e.g.
-for engineering access. Sessions without any PDU in either direction for `idle_timeout_seconds`
-are closed on both sides (IED-to-client traffic such as reports counts as activity). Clients that
-rely only on rare data-change reports without an integrity period may need a longer timeout.
+for engineering access. The idle timeout is off by default (`idle_timeout_seconds: 0`). If set,
+sessions without any PDU in either direction for that long are closed on both sides
+(IED-to-client traffic such as reports counts as activity). Enable it only if every client polls
+or configures its reports with an integrity period (`IntgPd`) below the timeout: a client that
+only waits for data-change reports is otherwise disconnected whenever the process is quiet.
+Negative values are rejected at startup.
+
+**Handshake.** Before a connection becomes a session it has to complete the COTP connect and the
+ACSE/MMS association. Connections still in that phase are limited to `max_handshakes` in total
+and `max_handshakes_per_ip` per client IP (further connections are closed right after accept)
+and are closed if they do not associate within `handshake_timeout_seconds` (an absolute deadline,
+so trickling bytes does not extend it). Stopping the proxy closes them as well. Without these
+limits, clients that connect and stay silent would hold the transport's connection slots forever
+and lock out every other client.
 
 ### IEC 61850 limitations
 
@@ -235,6 +263,8 @@ rely only on rare data-change reports without an integrity period may need a lon
   covering all Logical Nodes); grant `allow_read` on every Logical Node the data sets reference, or
   use a client that tolerates the error.
 - **Reading data sets by name is denied** (members are not known to the proxy at request time).
+- **An RCB cannot be pointed at another data set while reads are filtered**, even one with only
+  visible members: only rewriting the current `DatSet` is verified and allowed.
 - **Sub-data objects in FC CO** (`LN$CO$SDO$DO$SBO`) cannot be addressed by a rule key and are
   denied (Select and Operate).
 - **Enhanced security (`ctlModel` 3/4)** is covered only by inspector unit tests on encoded PDUs.

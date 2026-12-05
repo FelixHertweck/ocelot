@@ -2,16 +2,21 @@ package de.felixhertweck.otproxy.integration;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.beanit.iec61850bean.BasicDataAttribute;
+import com.beanit.iec61850bean.BdaBoolean;
+import com.beanit.iec61850bean.BdaInt8;
 import com.beanit.iec61850bean.ClientAssociation;
 import com.beanit.iec61850bean.ClientSap;
 import com.beanit.iec61850bean.DataSet;
@@ -24,6 +29,12 @@ import com.beanit.iec61850bean.ServerEventListener;
 import com.beanit.iec61850bean.ServerModel;
 import com.beanit.iec61850bean.ServerSap;
 import com.beanit.iec61850bean.ServiceError;
+import com.beanit.iec61850bean.Urcb;
+import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedServiceRequest;
+import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedServiceResponse;
+import com.beanit.iec61850bean.internal.mms.asn1.GetVariableAccessAttributesRequest;
+import com.beanit.iec61850bean.internal.mms.asn1.Identifier;
+import com.beanit.iec61850bean.internal.mms.asn1.ObjectName;
 import de.felixhertweck.otproxy.Main;
 import de.felixhertweck.otproxy.config.ConfigLoader;
 import de.felixhertweck.otproxy.config.ProxyConfig;
@@ -49,8 +60,15 @@ class MmsReadPolicyIntegrationTest {
     private MmsPassthroughProxy proxy;
     private int proxyPort;
 
+    /** Every attribute write the IED received, as {@code reference=value}. */
+    private final List<String> iedWrites = new CopyOnWriteArrayList<>();
+
     private void start(String rulesYaml) throws Exception {
-        String icdPath = Path.of(getClass().getResource("/test-relay-sbo.icd").toURI()).toString();
+        start("/test-relay-sbo.icd", rulesYaml);
+    }
+
+    private void start(String icd, String rulesYaml) throws Exception {
+        String icdPath = Path.of(getClass().getResource(icd).toURI()).toString();
         ServerModel iedModel = SclParser.parse(icdPath).get(0);
         iedPort = findFreePort();
         fakeIed = new ServerSap(iedPort, 0, null, iedModel, null);
@@ -58,6 +76,13 @@ class MmsReadPolicyIntegrationTest {
                 new ServerEventListener() {
                     @Override
                     public List<ServiceError> write(List<BasicDataAttribute> bdas) {
+                        for (BasicDataAttribute bda : bdas) {
+                            String value =
+                                    bda instanceof BdaBoolean b
+                                            ? Boolean.toString(b.getValue())
+                                            : "?";
+                            iedWrites.add(bda.getReference() + "=" + value);
+                        }
                         return null;
                     }
 
@@ -322,7 +347,166 @@ class MmsReadPolicyIntegrationTest {
         }
     }
 
+    private static final String WRITE_ONLY_RULES =
+            """
+            rules:
+              default_action:
+                read: DENY
+                write: DENY
+              iec61850_services:
+                readable_fcs: [ST, MX]
+              objects:
+                - reference: "RelayIEDPROT/XCBR1.Pos"
+                  allow_read: true
+                - reference: "RelayIEDPROT/CSWI1.Pos"
+                  allow_read: false
+                  allow_write: true
+            """;
+
+    @Test
+    void writeOnlyControlObjectCanBeSetUpSelectedAndOperatedWhileItsLnStaysHidden()
+            throws Exception {
+        start(WRITE_ONLY_RULES);
+        ServerModel fullModel = directModel();
+        String cswiPos = LD + "/CSWI1.Pos";
+        ClientAssociation association = associate(proxyPort);
+        try {
+            assertThat(lnNames(association.retrieveModel())).doesNotContain("CSWI1");
+            association.setServerModel(fullModel);
+
+            // What libiec61850's ControlObjectClient_create asks first: ctlModel (FC CF, not
+            // readable here) and the type of LN$CO$DO.
+            BdaInt8 ctlModel = (BdaInt8) fullModel.findModelNode(cswiPos + ".ctlModel", Fc.CF);
+            association.getDataValues(ctlModel);
+            assertThat(ctlModel.getValue()).isEqualTo((byte) 2); // sbo-with-normal-security
+            ConfirmedServiceResponse type = typeOf(association, "CSWI1$CO$Pos");
+            assertThat(type.getGetVariableAccessAttributes().getTypeDescription()).isNotNull();
+
+            // The type lookup did not select on the IED: another client can still select.
+            ClientAssociation other = associate(iedPort);
+            try {
+                ServerModel otherModel = other.retrieveModel();
+                assertThat(other.select((FcModelNode) otherModel.findModelNode(cswiPos, Fc.CO)))
+                        .isTrue();
+            } finally {
+                other.close();
+            }
+
+            // Select (once the other client's selection is released) and Operate.
+            FcModelNode pos = (FcModelNode) fullModel.findModelNode(cswiPos, Fc.CO);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            boolean selected = association.select(pos);
+            while (!selected && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+                selected = association.select(pos);
+            }
+            assertThat(selected).isTrue();
+            ((BdaBoolean) fullModel.findModelNode(cswiPos + ".Oper.ctlVal", Fc.CO)).setValue(true);
+            association.operate(pos);
+            assertThat(iedWrites).containsExactly(cswiPos + ".Oper.ctlVal=true");
+
+            // Everything else of the hidden Logical Node stays hidden.
+            assertThatThrownBy(
+                            () ->
+                                    association.getDataValues(
+                                            (FcModelNode) fullModel.findModelNode(cswiPos, Fc.ST)))
+                    .isInstanceOfSatisfying(
+                            ServiceError.class,
+                            e ->
+                                    assertThat(e.getErrorCode())
+                                            .isEqualTo(ServiceError.INSTANCE_NOT_AVAILABLE));
+            assertThatThrownBy(() -> typeOf(association, "CSWI1$ST$Pos"))
+                    .isInstanceOf(ServiceError.class);
+        } finally {
+            association.close();
+        }
+    }
+
+    private static final String REPORT_RULES =
+            """
+            rules:
+              default_action:
+                read: DENY
+                write: DENY
+              iec61850_services:
+                allow_reports: true
+              objects:
+                - reference: "RelayIEDPROT/XCBR1.Pos"
+                  allow_read: true
+            """;
+
+    @Test
+    void rcbDataSetCanBeWrittenUnchangedButNotChangedWhileReadsAreFiltered() throws Exception {
+        start("/test-relay-rcb.icd", REPORT_RULES);
+        ClientAssociation association = associate(proxyPort);
+        try {
+            ServerModel model = association.retrieveModel();
+            Urcb urcb = model.getUrcb(LD + "/LLN0.urcbA");
+            assertThat(urcb).isNotNull();
+            association.getRcbValues(urcb);
+            assertThat(urcb.getDatSet().getStringValue()).isEqualTo(LD + "/LLN0$Events");
+
+            // unchanged (as clients configuring an RCB send it): checked with the IED, forwarded
+            association.setDataValues(urcb.getDatSet());
+            urcb.getDatSet().setValue(LD + "/LLN0.Events"); // IEC form of the same reference
+            association.setDataValues(urcb.getDatSet());
+
+            // another data set: denied, the IED keeps its value
+            urcb.getDatSet().setValue(LD + "/LLN0$Other");
+            assertThatThrownBy(() -> association.setDataValues(urcb.getDatSet()))
+                    .isInstanceOf(ServiceError.class);
+            association.getRcbValues(urcb);
+            assertThat(urcb.getDatSet().getStringValue().replace('.', '$'))
+                    .isEqualTo(LD + "/LLN0$Events");
+
+            // the rest of the RCB configuration and enabling still work
+            association.enableReporting(urcb);
+            association.disableReporting(urcb);
+        } finally {
+            association.close();
+        }
+    }
+
     // --- Helpers ---
+
+    /** The full model, as a client that knows the IED would have it (fetched directly). */
+    private ServerModel directModel() throws Exception {
+        ClientAssociation direct = associate(iedPort);
+        try {
+            return direct.retrieveModel();
+        } finally {
+            direct.close();
+        }
+    }
+
+    /**
+     * GetVariableAccessAttributes of {@code LD/item} (iec61850bean has no public call for a single
+     * item; its internal request/response method is used).
+     */
+    private static ConfirmedServiceResponse typeOf(ClientAssociation association, String item)
+            throws Exception {
+        ObjectName.DomainSpecific ds = new ObjectName.DomainSpecific();
+        ds.setDomainID(new Identifier(LD.getBytes(StandardCharsets.US_ASCII)));
+        ds.setItemID(new Identifier(item.getBytes(StandardCharsets.US_ASCII)));
+        ObjectName name = new ObjectName();
+        name.setDomainSpecific(ds);
+        GetVariableAccessAttributesRequest request = new GetVariableAccessAttributesRequest();
+        request.setName(name);
+        ConfirmedServiceRequest service = new ConfirmedServiceRequest();
+        service.setGetVariableAccessAttributes(request);
+        Method call =
+                ClientAssociation.class.getDeclaredMethod(
+                        "encodeWriteReadDecode", ConfirmedServiceRequest.class);
+        call.setAccessible(true);
+        try {
+            return (ConfirmedServiceResponse) call.invoke(association, service);
+        } catch (InvocationTargetException e) {
+            if (e.getCause() instanceof Exception cause) {
+                throw cause;
+            }
+            throw e;
+        }
+    }
 
     private static List<String> lnNames(ServerModel model) {
         LogicalDevice ld = (LogicalDevice) model.getChildren().iterator().next();

@@ -42,11 +42,15 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Responses from the IED are forwarded unchanged except for the two that would otherwise reveal
  * hidden Logical Nodes: GetNameList (hidden names are removed) and GetNamedVariableListAttributes
- * (a data set with hidden members is replaced by an error). Responses are correlated through a
- * per-session map invokeID to request info that holds <em>every</em> forwarded confirmed request
- * (filled by the downstream pump thread before the request is forwarded, drained by the upstream
- * pump thread). A request whose invokeID is still outstanding is refused, a response must carry the
- * service of its request, and a response without an outstanding request is dropped.
+ * (a data set with hidden members is replaced by an error). Two requests are preceded by a request
+ * of the proxy itself under the client's invokeID: a GetNameList page that filters down to nothing
+ * is continued upstream, and a Write that sets a report control block's {@code DatSet} while reads
+ * are filtered is forwarded only after a Read of the current {@code DatSet} showed it unchanged.
+ * Responses are correlated through a per-session map invokeID to request info that holds
+ * <em>every</em> forwarded confirmed request (filled by the downstream pump thread before the
+ * request is forwarded, drained by the upstream pump thread). A request whose invokeID is still
+ * outstanding is refused, a response must carry the service of its request, and a response without
+ * an outstanding request is dropped.
  *
  * <p>Instances returned by {@link #forSession(String)} hold that per-session state; the instance
  * created by the public constructors is only a template.
@@ -64,6 +68,8 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     private static final String CANCEL = "Cancel";
     private static final String SBO = "SBO";
     private static final String DAT_SET = "DatSet";
+    private static final String FC_CF = "CF";
+    private static final String CTL_MODEL = "ctlModel";
 
     /** Upper bound on forwarded requests awaiting a response (all services). */
     static final int MAX_PENDING = 1024;
@@ -72,7 +78,9 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     private enum Filter {
         NONE,
         NAME_LIST,
-        DATA_SET_ATTRIBUTES
+        DATA_SET_ATTRIBUTES,
+        /** The proxy's own Read of RCB DatSet values; the client's Write is still held back. */
+        DAT_SET_CHECK
     }
 
     /**
@@ -80,16 +88,49 @@ public class MmsRequestInspector implements MmsPduInterceptor {
      *
      * @param service the request's service; the response must carry the same one
      * @param request the request bytes for filtered GetNameList (continuations), else null
+     * @param datSetCheck the held-back Write for {@link Filter#DAT_SET_CHECK}, else null
      */
     private record Pending(
-            Service service, Filter filter, byte[] request, String domainId, long objectClass) {}
+            Service service,
+            Filter filter,
+            byte[] request,
+            String domainId,
+            long objectClass,
+            DatSetCheck datSetCheck) {}
 
-    /** Outcome of checking a request: forward it, or deny it with one DataAccessError per item. */
-    private record Verdict(String reason, long[] itemCodes) {
-        static final Verdict ALLOW = new Verdict(null, null);
+    /**
+     * A Write that sets {@code DatSet} of one or more report control blocks while reads are
+     * filtered. It is held back until a Read of those {@code DatSet}s (sent upstream with the
+     * client's invokeID) shows that every written value equals the current one; then it is
+     * forwarded unchanged, else denied as a whole.
+     *
+     * @param write the client's Write PDU, forwarded unchanged on success
+     * @param items number of items in the Write (for the denial)
+     * @param datSets the {@code DatSet} variables as the client named them
+     * @param values the values the client writes to them (same order)
+     * @param rateLimited Oper items of the same Write; their rate limit is applied only once the
+     *     check succeeded, so a denied Write never consumes budget and nothing is counted twice
+     */
+    private record DatSetCheck(
+            byte[] write,
+            int items,
+            List<Variable> datSets,
+            List<String> values,
+            List<RateLimited> rateLimited) {}
+
+    /**
+     * Outcome of checking a request: forward it, deny it (with one DataAccessError per item), or
+     * (Write only) verify RCB {@code DatSet} values against the IED first.
+     */
+    private record Verdict(String reason, long[] itemCodes, DatSetCheck datSetCheck) {
+        static final Verdict ALLOW = new Verdict(null, null, null);
+
+        Verdict(String reason, long[] itemCodes) {
+            this(reason, itemCodes, null);
+        }
 
         boolean allowed() {
-            return reason == null;
+            return reason == null && datSetCheck == null;
         }
 
         static Verdict deny(String reason) {
@@ -97,16 +138,22 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         }
     }
 
-    /** Result of checking one item. */
-    private record ItemCheck(String denial, boolean hidden) {
-        static final ItemCheck OK = new ItemCheck(null, false);
+    /**
+     * Result of checking one item.
+     *
+     * @param verifyDatSet the item sets an RCB's {@code DatSet} and is allowed only if the value
+     *     equals the current one in the IED
+     */
+    private record ItemCheck(String denial, boolean hidden, boolean verifyDatSet) {
+        static final ItemCheck OK = new ItemCheck(null, false, false);
+        static final ItemCheck VERIFY_DAT_SET = new ItemCheck(null, false, true);
 
         static ItemCheck denied(String reason) {
-            return new ItemCheck(reason, false);
+            return new ItemCheck(reason, false, false);
         }
 
         static ItemCheck hidden(String reason) {
-            return new ItemCheck(reason, true);
+            return new ItemCheck(reason, true, false);
         }
     }
 
@@ -235,15 +282,22 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         long id = request.invokeId();
         switch (request.service()) {
             case IDENTIFY, STATUS -> forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
-            case WRITE ->
-                    respond(checkWrite(request), request, true, pdu, toUpstream, toDownstream);
+            case WRITE -> {
+                Verdict verdict = checkWrite(request, pdu);
+                if (verdict.datSetCheck() != null) {
+                    startDatSetCheck(id, verdict.datSetCheck(), toUpstream, toDownstream);
+                } else {
+                    respond(verdict, request, true, pdu, toUpstream, toDownstream);
+                }
+            }
             case READ -> respond(checkRead(request), request, false, pdu, toUpstream, toDownstream);
             case GET_NAME_LIST -> nameList(request, pdu, toUpstream, toDownstream);
             case GET_VARIABLE_ACCESS_ATTRIBUTES -> {
                 Variable name = request.name();
                 if (name == null || name.domainId() == null) {
                     toDownstream.send(deny(id, "GetVariableAccessAttributes: unsupported name"));
-                } else if (readPolicy.isHidden(name.domainId(), name.itemId())) {
+                } else if (readPolicy.isHidden(name.domainId(), name.itemId())
+                        && !controlTypeLookupAllowed(name)) {
                     log.warn(
                             "[BLOCKED] ip={} hidden item {}/{}",
                             sourceIp,
@@ -307,13 +361,18 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                         filter,
                         filter == Filter.NAME_LIST ? pdu : null, // kept only for continuations
                         q != null ? q.domainId() : null,
-                        q != null ? q.objectClass() : -1);
-        if (pending.size() >= MAX_PENDING
-                || pending.putIfAbsent(request.invokeId(), entry) != null) {
+                        q != null ? q.objectClass() : -1,
+                        null);
+        if (!register(request.invokeId(), entry)) {
             toDownstream.send(deny(request.invokeId(), "too many outstanding requests"));
             return;
         }
         toUpstream.send(pdu);
+    }
+
+    /** Registers an outstanding request; false if the cap is reached or the invokeID is taken. */
+    private boolean register(long invokeId, Pending entry) {
+        return pending.size() < MAX_PENDING && pending.putIfAbsent(invokeId, entry) == null;
     }
 
     private byte[] deny(long invokeId, String reason) {
@@ -370,7 +429,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     /** An Oper item that passed pass 1 and still has to pass the write rate limit. */
     private record RateLimited(String key, double value) {}
 
-    private Verdict checkWrite(ConfirmedRequest request) {
+    private Verdict checkWrite(ConfirmedRequest request, byte[] pdu) {
         List<Variable> vars = request.variables();
         if (request.variableListName()) {
             return Verdict.deny(blocked("write via named variable list"));
@@ -381,11 +440,23 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         // Pass 1: every item against whitelist / value range (no rate limit).
         List<ItemCheck> checks = new ArrayList<>();
         List<RateLimited> rateLimited = new ArrayList<>();
+        List<Integer> datSetItems = new ArrayList<>();
         boolean denied = false;
         String firstReason = null;
         for (int i = 0; i < vars.size(); i++) {
             ItemCheck check =
                     checkWriteItem(vars.get(i), request.controlValues().get(i), rateLimited);
+            if (check.verifyDatSet()) {
+                if (request.stringValues().get(i).isPresent()) {
+                    datSetItems.add(i);
+                } else {
+                    check =
+                            deniedItem(
+                                    "write to "
+                                            + vars.get(i).itemId()
+                                            + ": DatSet value is not a VisibleString");
+                }
+            }
             checks.add(check);
             if (check.denial() != null) {
                 denied = true;
@@ -397,7 +468,32 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         if (denied) {
             return new Verdict(firstReason, codes(checks));
         }
-        // Pass 2: only now consume write rate-limit budget, so a denied request costs nothing.
+        if (!datSetItems.isEmpty()) {
+            // Pass 2 is deferred until the IED confirmed the DatSet values (completeDatSetCheck).
+            List<Variable> datSets = new ArrayList<>();
+            List<String> values = new ArrayList<>();
+            for (int i : datSetItems) {
+                datSets.add(vars.get(i));
+                values.add(request.stringValues().get(i).orElseThrow());
+            }
+            return new Verdict(
+                    null,
+                    null,
+                    new DatSetCheck(
+                            pdu,
+                            vars.size(),
+                            List.copyOf(datSets),
+                            List.copyOf(values),
+                            List.copyOf(rateLimited)));
+        }
+        return applyWriteRateLimit(rateLimited, vars.size());
+    }
+
+    /**
+     * Pass 2 of a Write: only now consume write rate-limit budget, so a denied request costs
+     * nothing. Called exactly once per forwarded Write.
+     */
+    private Verdict applyWriteRateLimit(List<RateLimited> rateLimited, int items) {
         for (RateLimited item : rateLimited) {
             WriteRequest wr =
                     new WriteRequest(PROTOCOL, item.key(), item.value(), sourceIp, Instant.now());
@@ -405,7 +501,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             if (!result.allowed()) {
                 String reason = result.reason() != null ? result.reason() : "rate limit exceeded";
                 log.warn("[BLOCKED] ip={} Oper {} reason={}", sourceIp, item.key(), reason);
-                return new Verdict(reason, allDenied(vars.size()));
+                return new Verdict(reason, allDenied(items));
             }
         }
         return Verdict.ALLOW;
@@ -465,8 +561,18 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         }
         // Pointing an RCB at another data set (DatSet, or the whole RCB structure which contains
         // DatSet) could select one with hidden members and leak their values through reports.
+        // Writing the current DatSet again (clients such as libiec61850 include it when they
+        // configure an RCB) is allowed once the IED confirmed the value (DatSetCheck).
         if (readPolicy.filters()
                 && (ref.path().size() == 1 || DAT_SET.equalsIgnoreCase(ref.path().get(1)))) {
+            if (ref.path().size() == 2) {
+                log.info(
+                        "[CHECK] ip={} RCB write {}: allowed only if it leaves the data set"
+                                + " unchanged",
+                        sourceIp,
+                        name);
+                return ItemCheck.VERIFY_DAT_SET;
+            }
             return deniedItem(
                     "write to "
                             + name
@@ -500,7 +606,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         List<String> rateKeys = new ArrayList<>();
         String firstReason = null;
         for (Variable variable : vars) {
-            ItemCheck check = checkReadItem(variable, rateKeys);
+            ItemCheck check = checkReadItem(variable, rateKeys, true);
             checks.add(check);
             if (check.denial() != null && firstReason == null) {
                 firstReason = check.denial();
@@ -522,7 +628,11 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         return Verdict.ALLOW;
     }
 
-    private ItemCheck checkReadItem(Variable variable, List<String> rateKeys) {
+    /**
+     * @param controlInfo allow the read of {@code ctlModel} of a write-allowed object outside the
+     *     visible part of the model (see {@link #ctlModelReadAllowed}); false for data set members
+     */
+    private ItemCheck checkReadItem(Variable variable, List<String> rateKeys, boolean controlInfo) {
         if (variable.domainId() == null || variable.alternateAccess()) {
             return deniedItem(
                     "read using unsupported addressing form (alternateAccess/non-domain)");
@@ -538,6 +648,12 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         boolean lnHidden = readPolicy.isLnHidden(ref.domainId(), ref.ln());
         if (FC_CO.equalsIgnoreCase(ref.fc())) {
             return checkControlRead(ref, name, lnHidden);
+        }
+        if ((lnHidden || !readPolicy.isFcReadable(ref.fc()))
+                && controlInfo
+                && ctlModelReadAllowed(ref)) {
+            rateKeys.add(ruleKey(ref.dataObjectKey().orElseThrow()));
+            return ItemCheck.OK;
         }
         if (lnHidden) {
             return hiddenItem("read of " + name + ": object non-existent (hidden logical node)");
@@ -580,6 +696,50 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                 "read of " + name + ": in FC CO only a Select (LN$CO$DO$SBO) may be read");
     }
 
+    // --- Control objects outside the visible model (write-only objects) ---
+    //
+    // A client library has to learn a control object's type and control model before it can
+    // select or operate it: libiec61850's ControlObjectClient_create() reads LN$CF$DO$ctlModel and
+    // asks GetVariableAccessAttributes for LN$CO$DO (and nothing else; sboTimeout/sboClass are not
+    // read). For an object whose control rule allows writing these two are permitted even where
+    // the read policy hides them (hidden Logical Node, FC CF not readable). They are judged like a
+    // Select (allow_write, whitelist only); if the rule denies, the request gets the usual
+    // hidden-object answer, so it reveals nothing.
+
+    /**
+     * GetVariableAccessAttributes of {@code LN$CO$DO} or a path below it, for an object whose
+     * control rule allows writing. Returns only the type description: on the IED this service has
+     * no side effects (in particular it does not select, unlike a Read of {@code SBO}).
+     */
+    private boolean controlTypeLookupAllowed(Variable name) {
+        Optional<MmsReference> parsed = MmsReferenceMapper.fromMms(name.domainId(), name.itemId());
+        if (parsed.isEmpty()
+                || !FC_CO.equalsIgnoreCase(parsed.get().fc())
+                || parsed.get().path().isEmpty()) {
+            return false;
+        }
+        String key = ruleKey(parsed.get().dataObjectKey().orElseThrow());
+        return evaluate(
+                        key,
+                        "GetVariableAccessAttributes",
+                        Double.NaN,
+                        RuleEngine.Check.WHITELIST_ONLY)
+                == null;
+    }
+
+    /**
+     * A Read of exactly {@code LN$CF$DO$ctlModel} for an object whose control rule allows writing.
+     */
+    private boolean ctlModelReadAllowed(MmsReference ref) {
+        if (!FC_CF.equalsIgnoreCase(ref.fc())
+                || ref.path().size() != 2
+                || !CTL_MODEL.equalsIgnoreCase(ref.path().get(1))) {
+            return false;
+        }
+        String key = ruleKey(ref.dataObjectKey().orElseThrow());
+        return evaluate(key, "read ctlModel", Double.NaN, RuleEngine.Check.WHITELIST_ONLY) == null;
+    }
+
     // --- Name lists and data sets ---
 
     private void nameList(
@@ -597,6 +757,25 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             // logical device list: every device has LLN0, never filtered
             forward(request, Filter.NONE, pdu, toUpstream, toDownstream);
         } else if (variables && q.scope() == Scope.DOMAIN && q.domainId() != null) {
+            // continueAfter must be a name the client may see (the proxy only ever lists such
+            // names): the IED answers existing and non-existing names differently, so a hidden
+            // one would be an existence oracle. It is refused without asking the IED, by the
+            // same rule as the listed names, so the answer does not depend on existence.
+            String after = q.continueAfter();
+            if (after != null
+                    && readPolicy.isHidden(
+                            q.domainId(),
+                            after,
+                            q.objectClass() == MmsCodec.OBJECT_CLASS_NAMED_VARIABLE)) {
+                log.warn(
+                        "[BLOCKED] ip={} GetNameList {}: continueAfter is hidden",
+                        sourceIp,
+                        q.domainId());
+                toDownstream.send(
+                        MmsCodec.serviceErrorNonExistent(
+                                request.invokeId(), "object non-existent"));
+                return;
+            }
             forward(request, Filter.NAME_LIST, pdu, toUpstream, toDownstream);
         } else {
             toDownstream.send(deny(request.invokeId(), "GetNameList form not supported"));
@@ -662,7 +841,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                     return label + ": control objects (FC CO) cannot be data set members";
                 }
             }
-            ItemCheck check = checkReadItem(member, new ArrayList<>());
+            ItemCheck check = checkReadItem(member, new ArrayList<>(), false);
             if (check.denial() != null) {
                 return label + ": " + check.denial();
             }
@@ -733,8 +912,20 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             }
             case REJECT -> {
                 // The IED will not answer the rejected request: free its invokeID.
-                header.invokeId().ifPresent(pending::remove);
-                toDownstream.send(pdu);
+                Pending rejected =
+                        header.invokeId().isPresent()
+                                ? pending.remove(header.invokeId().getAsLong())
+                                : null;
+                if (rejected != null && rejected.filter() == Filter.DAT_SET_CHECK) {
+                    // It was the proxy's own Read: deny the held-back Write instead.
+                    denyDatSetWrite(
+                            header.invokeId().getAsLong(),
+                            rejected.datSetCheck(),
+                            "IED rejected the DatSet read",
+                            toDownstream);
+                } else {
+                    toDownstream.send(pdu);
+                }
                 return;
             }
             default -> {
@@ -756,6 +947,10 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                             + " request dropped",
                     sourceIp,
                     id);
+            return;
+        }
+        if (p.filter() == Filter.DAT_SET_CHECK) {
+            completeDatSetCheck(id, p, header, pdu, toDownstream, toUpstream);
             return;
         }
         if (header.kind() == UpstreamKind.CONFIRMED_ERROR) {
@@ -807,7 +1002,8 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                             p.filter(),
                             continuation.get(),
                             p.domainId(),
-                            p.objectClass());
+                            p.objectClass(),
+                            null);
             if (pending.replace(id, p, next)) {
                 toUpstream.send(continuation.get());
             }
@@ -882,6 +1078,111 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             }
         }
         toDownstream.send(pdu);
+    }
+
+    // --- RCB DatSet check ---
+
+    private void startDatSetCheck(
+            long id, DatSetCheck check, MmsPduSink toUpstream, MmsPduSink toDownstream)
+            throws IOException {
+        Pending entry = new Pending(Service.READ, Filter.DAT_SET_CHECK, null, null, -1, check);
+        if (!register(id, entry)) {
+            toDownstream.send(deny(id, "too many outstanding requests"));
+            return;
+        }
+        toUpstream.send(MmsCodec.readRequest(id, check.datSets()));
+    }
+
+    /**
+     * The IED answered the proxy's DatSet Read: forward the held-back Write unchanged if every
+     * written DatSet equals the current one (and the Write passes its rate limit), otherwise deny
+     * it as before. Anything unexpected (error, other service, undecodable, a failed or non-string
+     * result) denies it (fail-closed).
+     */
+    private void completeDatSetCheck(
+            long id,
+            Pending p,
+            UpstreamHeader header,
+            byte[] pdu,
+            MmsPduSink toDownstream,
+            MmsPduSink toUpstream)
+            throws IOException {
+        DatSetCheck check = p.datSetCheck();
+        String mismatch = datSetMismatch(id, header, pdu, check);
+        if (mismatch != null) {
+            pending.remove(id, p);
+            denyDatSetWrite(id, check, mismatch, toDownstream);
+            return;
+        }
+        Verdict rateLimit = applyWriteRateLimit(check.rateLimited(), check.items());
+        if (!rateLimit.allowed()) {
+            pending.remove(id, p);
+            toDownstream.send(MmsCodec.writeDenied(id, rateLimit.itemCodes()));
+            return;
+        }
+        // The entry now stands for the forwarded Write; replaced atomically (see onUpstreamPdu).
+        Pending write = new Pending(Service.WRITE, Filter.NONE, null, null, -1, null);
+        if (pending.replace(id, p, write)) {
+            log.info(
+                    "[ALLOWED] ip={} RCB write (invokeID {}): DatSet unchanged, forwarded",
+                    sourceIp,
+                    id);
+            toUpstream.send(check.write());
+        }
+    }
+
+    /** Why the DatSet Write must be denied, or null if every written value is the current one. */
+    private static String datSetMismatch(
+            long id, UpstreamHeader header, byte[] pdu, DatSetCheck check) {
+        if (header.kind() != UpstreamKind.CONFIRMED_RESPONSE
+                || header.serviceTag().isEmpty()
+                || header.serviceTag().getAsInt() != Service.READ.responseTag()) {
+            return "IED did not return the current DatSet";
+        }
+        Optional<List<Optional<String>>> current = MmsCodec.decodeReadStrings(pdu, id);
+        if (current.isEmpty() || current.get().size() != check.values().size()) {
+            return "unexpected response to the DatSet read";
+        }
+        for (int i = 0; i < check.values().size(); i++) {
+            String rcb = check.datSets().get(i).itemId();
+            Optional<String> value = current.get().get(i);
+            if (value.isEmpty()) {
+                return "current value of " + rcb + " could not be read";
+            }
+            if (!sameDataSetReference(value.get(), check.values().get(i))) {
+                return "write to " + rcb + " would change the RCB's data set";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * True if two {@code DatSet} values name the same data set: identical octets (case included),
+     * except that behind the Logical Device ({@code LD/}) the separator between Logical Node and
+     * data set name may be {@code $} (MMS form, {@code LD/LLN0$DS1}) on one side and {@code .} (IEC
+     * form, {@code LD/LLN0.DS1}) on the other. Neither character can occur inside a Logical Node or
+     * data set name, so the two forms cannot name different data sets. Any other difference (case,
+     * a different or missing Logical Device prefix, trailing octets) counts as a change: a
+     * case-sensitive IED could hold both spellings as different data sets.
+     */
+    static boolean sameDataSetReference(String current, String written) {
+        return current.equals(written)
+                || separatorsNormalised(current).equals(separatorsNormalised(written));
+    }
+
+    /** {@code LD/LN.DS} to {@code LD/LN$DS}; values without a Logical Device stay as they are. */
+    private static String separatorsNormalised(String reference) {
+        int slash = reference.indexOf('/');
+        if (slash < 0) {
+            return reference;
+        }
+        return reference.substring(0, slash + 1) + reference.substring(slash + 1).replace('.', '$');
+    }
+
+    private void denyDatSetWrite(long id, DatSetCheck check, String reason, MmsPduSink toDownstream)
+            throws IOException {
+        log.warn("[BLOCKED] ip={} RCB write (invokeID {}): {}", sourceIp, id, reason);
+        toDownstream.send(MmsCodec.writeDenied(id, check.items()));
     }
 
     // --- Helpers ---

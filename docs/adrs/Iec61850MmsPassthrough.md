@@ -185,8 +185,10 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
   `Undecodable` and denied. The pom declares `asn1bean` 1.12.0 explicitly (iec61850bean pulls it in
   runtime-only).
 - Single tolerated difference (review fix, interop with libiec61850/DER encoders): the content
-  octet of a BOOLEAN that is non-zero on the wire and `01` in the re-encoding (`BerBoolean`
-  decodes any non-zero octet as true). The original is walked as a BER TLV tree; a difference is
+  octet of a BOOLEAN that is `FF` on the wire and `01` in the re-encoding (`BerBoolean` decodes
+  any non-zero octet as true). The tolerated encodings of TRUE are exactly `01` (canonical) and
+  `FF` (DER); other non-zero octets (`80`, `02`, ...) are undecodable (second review: a receiver
+  might not read them as TRUE). The original is walked as a BER TLV tree; a difference is
   accepted only at the content octet of a primitive, one-octet-length TLV with one of the MMS
   BOOLEAN tags (`80`, `81`, `83`, `8C`); every other octet must be equal. The other types using
   those tags re-encode one-octet content unchanged, so nothing else can hide behind it. The
@@ -212,7 +214,8 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
 - Downstream peer IP is read reflectively from the private `tConnection.socket` of
   `AcseAssociation` (pinned 1.9.0); `"unknown"` if that fails.
 - `MmsPduInterceptor.forSession(peer)` gives per-session state; `onUpstreamPdu` got a three-argument
-  variant with a sink towards the IED (needed for the proxy's own GetNameList continuation).
+  variant with a sink towards the IED (needed for the proxy's own GetNameList continuation and
+  RCB `DatSet` check).
 
 **Control policy (3.1)**
 - FC and control attribute names (`CO`, `SBO`, `Oper`, `SBOw`, `Cancel`, `BR`, `RP`, `DatSet`)
@@ -228,6 +231,19 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
   hidden) can be selected; a denied Select in a hidden LN answers `object-non-existent` so that it
   does not reveal the LN. Writes never reach a control through an SDO path either (only
   `LN$CO$DO$Oper|SBOw|Cancel` are control writes).
+- Control-object setup for write-only objects (second review): libiec61850's
+  `ControlObjectClient_create` (checked in `client_control.c`, v1.5 and master) reads
+  `LN$CF$DO$ctlModel` and calls GetVariableAccessAttributes on `LN$CO$DO` before it selects; it
+  reads nothing else (`sboTimeout`/`sboClass` are not read, so they stay hidden). Where the read
+  policy hides these (hidden LN, or FC `CF` not in `readable_fcs`), exactly the two are allowed if
+  the control rule of `LD/LN.DO` allows writing (judged like a Select: `WHITELIST_ONLY`, rule key
+  resolved case-insensitively, same Identifier rules): a Read of exactly `LN$CF$DO$ctlModel` (read
+  rate limit of the object applies) and GetVariableAccessAttributes of `LN$CO$DO` or a path below
+  it. GetVariableAccessAttributes returns the type only; in `iec61850bean`'s server it has no side
+  effect (a Select only happens in the Read handler for `SBO`), confirmed by an integration test in
+  which another client can still select after the lookup. If the rule denies, the request gets the
+  usual hidden-object answer. Everything else of the LN stays hidden, and `ctlModel` of a hidden LN
+  cannot become a data set member.
 - Multi-item writes are evaluated in two passes: whitelist/value range for every item first, the
   write rate limit for the Oper items only if all passed. Items counted in the second pass before a
   later one is rate-limited stay counted (no rollback).
@@ -246,13 +262,23 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
   `readable_fcs` applies regardless of `default_action.read`; Logical Node hiding only for `DENY`
   (semantics of the removed `Iec61850ModelFilter`, minus its fail-open fallback).
 - GetNameList (variables and data sets of a domain) is filtered; the logical device list is not.
+  A client's `continueAfter` must itself be visible by the rule applied to listed names (LN
+  hiding plus `readable_fcs` for named variables, LN only for data set names); a hidden one is
+  answered with `object-non-existent` without asking the IED (second review: the IED answers
+  existing and non-existing names differently, so forwarding it was an existence oracle for
+  hidden names; the answer now depends only on the policy). A legitimate client only continues
+  after names it was shown. Page sizes still reflect how many names the IED returned per page
+  (hidden names included); that count is not hidden.
   Other GetNameList forms (VMD/AA scope for variables, journals, other classes) are denied when any
   filtering is configured. `moreFollows` is `DEFAULT TRUE`: an absent field counts as true, and a
   re-encoded page always carries it explicitly.
 - Always-visible system Logical Nodes are exactly `LLN0` and `LPHD` + optional digits (review fix:
   a prefix match made e.g. `LLN0MMXU1` visible). A filtered page that becomes empty while `moreFollows` is set is
-  continued by the proxy itself (same invokeID, `continueAfter` = last IED name); otherwise
-  `continueAfter` of the client stays valid because it is a name the client saw.
+  continued by the proxy itself (same invokeID, `continueAfter` = last IED name, which may be
+  hidden; the proxy's own continuation is not subject to the `continueAfter` check); otherwise
+  `continueAfter` of the client stays valid because it is a name the client saw. Names are
+  decoded and re-encoded as ISO-8859-1 (one char per octet) in both directions, so the
+  continuation carries exactly the octets the IED sent (it used to re-encode as UTF-8).
 - Data sets with hidden or unreadable members are answered with an `object-non-existent` error
   instead of being filtered: a silently shortened member list would misalign report values.
   Consequence: `iec61850bean`'s `retrieveModel()` fails against an IED with such a data set.
@@ -265,10 +291,29 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
   `specific` (or absent) with at least one name, each domain-specific in a visible LN or
   association-specific; the "delete all" scopes (aa-specific, domain, vmd) and `domainName` are
   denied, as they would delete lists the client cannot see or name.
-- With `allow_reports` and active read filtering (`MmsReadPolicy.filters()`), writes that set an
-  RCB's data set are denied: `…$BR|RP$<rcb>$DatSet` and writes of the whole RCB structure (which
-  contains `DatSet`). Otherwise a client could point an RCB at a data set with hidden members.
-  Other RCB attributes (`RptEna`, `TrgOps`, `IntgPd`, `GI`, …) stay allowed.
+- With `allow_reports` and active read filtering (`MmsReadPolicy.filters()`), a write of the
+  whole RCB structure (which contains `DatSet`) is denied, and `…$BR|RP$<rcb>$DatSet` only passes
+  if it leaves the data set unchanged. Otherwise a client could point an RCB at a data set with
+  hidden members. Other RCB attributes (`RptEna`, `TrgOps`, `IntgPd`, `GI`, …) stay allowed.
+- Unchanged `DatSet` (second review: libiec61850 `setRCBValues` with `RCB_ELEMENT_DATSET` sends a
+  multi-item Write including the current `DatSet`, which made enabling reports impossible while
+  filtering): a Write whose items all pass and that contains `DatSet` items (VisibleString values
+  only) is held back as `DatSetCheck` under the client's invokeID; the proxy sends the IED a Read
+  of exactly those `DatSet` variables (as the client named them) with the same invokeID. On a Read
+  response with one VisibleString per item that equals the written value, the original Write
+  bytes are forwarded unchanged and the entry is replaced atomically by a plain Write entry. The
+  comparison is on octets (ISO-8859-1), case-sensitive; the only tolerated difference is `.`
+  instead of `$` behind the `LD/` prefix (neither can occur inside an LN or data set name). A
+  different or missing LD prefix counts as a change (fail-closed; a case-sensitive IED could hold
+  both spellings). Any error, Reject, other service, undecodable response, failed or non-string
+  result, or a different value denies the whole Write with the same `object-access-denied` per
+  item as before; the IED's PDU is not forwarded. The other items are checked as before; the
+  write rate limit of `Oper` items in the same Write is applied once, after a successful check
+  (a denied Write consumes nothing). The proxy's own Read does not count against read rate
+  limits. Time-of-check/time-of-use: the value written was the current one an instant earlier, so
+  at worst an RCB is set back to its own previous data set. Changing `DatSet` to a data set with
+  only visible members (possible via a GetNamedVariableListAttributes preflight) is not
+  implemented; changed values stay denied.
 - Correlation state lives in a `ConcurrentHashMap` per session and holds **every** forwarded
   confirmed request (invokeID to service, filter kind, request bytes), filled by the downstream
   pump thread before the request is forwarded, removed by the upstream pump thread on response,
@@ -288,11 +333,39 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
 
 **Sessions (review fix)**
 - Each session holds an IED association slot, so `proxy.listen` got `max_sessions` (default 8),
-  `max_sessions_per_ip` (default 4) and `idle_timeout_seconds` (default 600, 0 = off). A slot is
+  `max_sessions_per_ip` (default 4) and `idle_timeout_seconds` (default 0 = off). A slot is
   reserved for the peer IP before the upstream association is opened; over-cap associations are
   closed without touching the IED. Peers whose IP cannot be read share the key `unknown`.
-- A watchdog closes sessions without any PDU received from either side for the idle timeout
-  (reports flow IED to client only and count as activity).
+- If `idle_timeout_seconds` is set, a watchdog closes sessions without any PDU received from
+  either side for that long (reports flow IED to client only and count as activity). Second
+  review: the default was 600 s, which cut quiet report subscriptions (change-triggered reports
+  only, nothing to report); it is now off. Enable it only if every client polls or uses an
+  `IntgPd` below the timeout. Negative values and caps below 1 are rejected when the limits are
+  built from the configuration (`MmsSessionLimits.from`, at startup), not clamped.
+- Pre-association DoS (second review): josistack's `ServerTSap` defaults are `messageTimeout = 0`
+  and `maxConnections = 100`; a client that completes COTP CR/CC and never sends the AARQ blocked
+  a josistack thread in `listenForCn` forever, never reached `handleConnection` (so neither the
+  session caps nor the idle watchdog saw it), and 100 of them locked out every client (josistack
+  then accepts sockets but neither serves nor closes them); `stop()` did not close them. Now:
+  - `HandshakeGate` is passed to `ServerAcseSap` as its `ServerSocketFactory` (public API). Its
+    server socket registers every accepted socket as a pending handshake and closes it at once if
+    `max_handshakes` (default 16) or `max_handshakes_per_ip` (default 4) is reached. A pending
+    handshake has an absolute deadline of `handshake_timeout_seconds` (default 10) from accept;
+    when it expires the socket is closed, which makes josistack's blocked read fail and release
+    its slot. This also covers the CR phase (`listenForCR` waits up to the 60 s fragment timeout)
+    and clients that trickle bytes. The handshake ends in `handleConnection` (the socket is found
+    via the same reflective `tConnection.socket` access; a connection the gate does not know any
+    more, e.g. timed out, is dropped) or when the socket is closed.
+  - Additionally `serverTSap.setMessageTimeout(handshake timeout)` before listening, so
+    `listenForCn` gives up on its own; `handleConnection` still sets 0 on both associations after
+    `accept()`. The upstream association is unaffected: it uses its own `ClientAcseSap` with the
+    20 s response / 10 s fragment timeouts during `associate`, then 0.
+  - josistack `maxConnections` = `max_sessions + 2 × max_handshakes` (sessions, handshakes, and
+    the handshake budget again as slack for the window in which a closing connection is released
+    by the gate before josistack counts it down). The gate keeps the count below it; it is a
+    backstop, and even a socket josistack ignored at its cap is closed by the gate's deadline.
+  - `stop()` closes every connection still in the handshake (`HandshakeGate.close()`); josistack's
+    `stopListening` only closes the server socket.
 - `MmsSession.close()` never interleaves bytes and never blocks indefinitely: per side, the
   transport disconnect (COTP DR) is sent only if the send lock can be taken (`tryLock`, so an
   in-flight send is never waited for), bounded by a guard that closes the raw socket after 1 s;
@@ -305,7 +378,9 @@ Status stays **Proposed**. Deviations and decisions taken while implementing the
   `Iec61850ModelFilter`, `Iec61850Upstream`, `Iec61850RequestAdapter`, their tests,
   `Iec61850ProxyIntegrationTest` and `src/main/java/com/beanit` (split-package bridge).
   `NoOpClientEventListener` moved to test sources.
-- `ctlModel` 3/4 pass-through, RCB writes and file/data set responses of a real IED are covered by
-  unit tests on encoded PDUs only (the fake IED has no enhanced security, no report control blocks
-  and no file system). Manual validation against the physical SIPROTEC remains open.
+- `ctlModel` 3/4 pass-through, BRCB writes and file/data set responses of a real IED are covered
+  by unit tests on encoded PDUs only (the fake IED has no enhanced security, rejects BRCB writes
+  and has no file system). The unchanged-`DatSet` check runs against an `iec61850bean` URCB
+  (`test-relay-rcb.icd`); libiec61850's multi-item `setRCBValues` Write is covered by unit tests.
+  Manual validation against the physical SIPROTEC (and a libiec61850 client) remains open.
 - Open: whether `protection-relay-simulator` moves to `ctlModel` 4 (not changed here).

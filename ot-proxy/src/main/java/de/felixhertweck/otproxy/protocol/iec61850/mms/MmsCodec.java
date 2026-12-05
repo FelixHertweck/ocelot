@@ -39,6 +39,7 @@ import com.beanit.iec61850bean.internal.mms.asn1.ServiceError;
 import com.beanit.iec61850bean.internal.mms.asn1.Unsigned32;
 import com.beanit.iec61850bean.internal.mms.asn1.VariableAccessSpecification;
 import com.beanit.iec61850bean.internal.mms.asn1.VariableDefs;
+import com.beanit.iec61850bean.internal.mms.asn1.VariableSpecification;
 import com.beanit.iec61850bean.internal.mms.asn1.WriteRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.WriteResponse;
 
@@ -174,6 +175,8 @@ public final class MmsCodec {
      *     structure (ctlVal of Oper/SBOw/Cancel), empty where the element is not such a structure
      *     or its first member has no supported numeric type
      * @param dataCount Write only: number of data elements
+     * @param stringValues Write only: per data element its octets (ISO-8859-1, one char per octet)
+     *     if it is a VisibleString, else empty (e.g. an RCB's {@code DatSet})
      * @param name GetVariableAccessAttributes: the variable; GetNamedVariableListAttributes and
      *     DefineNamedVariableList: the data set; else {@code null}. Non domain-specific names have
      *     {@code domainId == null}.
@@ -189,6 +192,7 @@ public final class MmsCodec {
             boolean variableListName,
             int dataCount,
             List<OptionalDouble> controlValues,
+            List<Optional<String>> stringValues,
             Variable name,
             NameListQuery nameList,
             NamedObject listName,
@@ -196,7 +200,9 @@ public final class MmsCodec {
             implements Pdu {
 
         ConfirmedRequest(long invokeId, Service service) {
-            this(invokeId, service, List.of(), false, 0, List.of(), null, null, null, null);
+            this(
+                    invokeId, service, List.of(), false, 0, List.of(), List.of(), null, null, null,
+                    null);
         }
     }
 
@@ -213,8 +219,10 @@ public final class MmsCodec {
      *
      * @param objectClass basicObjectClass, or -1 if the class is not a basic object class
      * @param domainId set iff {@code scope == DOMAIN}
+     * @param continueAfter the {@code continueAfter} name, {@code null} if absent
      */
-    public record NameListQuery(long objectClass, Scope scope, String domainId) {}
+    public record NameListQuery(
+            long objectClass, Scope scope, String domainId, String continueAfter) {}
 
     /** Decoded GetNameList response. */
     public record NameListResponse(long invokeId, List<String> names, boolean moreFollows) {}
@@ -338,7 +346,8 @@ public final class MmsCodec {
             nameList = nameListQuery(svc.getGetNameList());
         }
         return new ConfirmedRequest(
-                invokeId, service, members, false, 0, List.of(), name, nameList, listName, delete);
+                invokeId, service, members, false, 0, List.of(), List.of(), name, nameList,
+                listName, delete);
     }
 
     private static NameListQuery nameListQuery(GetNameListRequest req) {
@@ -346,24 +355,26 @@ public final class MmsCodec {
                 req.getObjectClass() != null && req.getObjectClass().getBasicObjectClass() != null
                         ? smallNonNegative(req.getObjectClass().getBasicObjectClass())
                         : -1;
-        if (req.getContinueAfter() != null) {
-            identifier(req.getContinueAfter()); // validated only; the IED interprets it
-        }
+        String continueAfter =
+                req.getContinueAfter() != null ? identifier(req.getContinueAfter()) : null;
         GetNameListRequest.ObjectScope scope = req.getObjectScope();
         if (scope == null) {
-            return new NameListQuery(objectClass, Scope.UNKNOWN, null);
+            return new NameListQuery(objectClass, Scope.UNKNOWN, null, continueAfter);
         }
         if (scope.getDomainSpecific() != null) {
             return new NameListQuery(
-                    objectClass, Scope.DOMAIN, identifier(scope.getDomainSpecific()));
+                    objectClass,
+                    Scope.DOMAIN,
+                    identifier(scope.getDomainSpecific()),
+                    continueAfter);
         }
         if (scope.getVmdSpecific() != null) {
-            return new NameListQuery(objectClass, Scope.VMD, null);
+            return new NameListQuery(objectClass, Scope.VMD, null, continueAfter);
         }
         if (scope.getAaSpecific() != null) {
-            return new NameListQuery(objectClass, Scope.AA, null);
+            return new NameListQuery(objectClass, Scope.AA, null, continueAfter);
         }
-        return new NameListQuery(objectClass, Scope.UNKNOWN, null);
+        return new NameListQuery(objectClass, Scope.UNKNOWN, null, continueAfter);
     }
 
     private static DeleteQuery deleteQuery(DeleteNamedVariableListRequest req) {
@@ -548,6 +559,7 @@ public final class MmsCodec {
                 spec != null && spec.getVariableListName() != null,
                 0,
                 List.of(),
+                List.of(),
                 null,
                 null,
                 null,
@@ -557,9 +569,11 @@ public final class MmsCodec {
     private static Pdu writeRequest(long invokeId, WriteRequest write) {
         VariableAccessSpecification spec = write.getVariableAccessSpecification();
         List<OptionalDouble> values = new ArrayList<>();
+        List<Optional<String>> strings = new ArrayList<>();
         if (write.getListOfData() != null) {
             for (Data d : write.getListOfData().getData()) {
                 values.add(firstStructureMember(d));
+                strings.add(visibleString(d));
             }
         }
         return new ConfirmedRequest(
@@ -569,6 +583,7 @@ public final class MmsCodec {
                 spec != null && spec.getVariableListName() != null,
                 values.size(),
                 values,
+                strings,
                 null,
                 null,
                 null,
@@ -589,6 +604,14 @@ public final class MmsCodec {
             out.add(variable(name, alt));
         }
         return out;
+    }
+
+    /** The octets of a Data {@code visible-string} as ISO-8859-1 (byte-preserving), else empty. */
+    private static Optional<String> visibleString(Data data) {
+        if (data == null || data.getVisibleString() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new String(data.getVisibleString().value, StandardCharsets.ISO_8859_1));
     }
 
     /**
@@ -749,18 +772,21 @@ public final class MmsCodec {
 
     /**
      * Compares a received PDU with the re-encoding of its decoded form. They must be identical,
-     * except for one kind of octet: the content octet of a BOOLEAN that was non-zero but not {@code
-     * 01} on the wire ({@code BerBoolean} decodes any non-zero octet as true and always re-encodes
-     * {@code 01}; DER encoders such as libiec61850 send {@code FF}).
+     * except for one kind of octet: the content octet of a BOOLEAN TRUE sent as {@code FF} (DER, as
+     * libiec61850 encodes it) where the re-encoding has {@code 01} ({@code BerBoolean} decodes any
+     * non-zero octet as true and always re-encodes {@code 01}). The tolerated wire values of TRUE
+     * are therefore exactly {@code 01} and {@code FF}; any other non-zero octet stays a mismatch,
+     * because a receiver could read it differently (e.g. as a bit pattern rather than a truth
+     * value).
      *
      * <p>Why this tolerance cannot hide anything else: the original is walked as a BER TLV tree and
      * a difference is accepted only at the content octet of a <em>primitive</em> TLV whose
      * one-octet tag is one of {@link #BOOLEAN_TAGS}, whose length octet is {@code 01}, where the
-     * re-encoding has {@code 01} and the original a non-zero octet. All other octets (tags,
-     * lengths, every other content) must be equal, so the TLV structure is identical. The other
-     * types that use those tags in the MMS module (INTEGER/Unsigned, ENUMERATED, Identifier and
-     * other strings, OCTET STRING time values) re-encode a one-octet content unchanged, so a
-     * difference there can only come from a BOOLEAN.
+     * re-encoding has {@code 01} and the original {@code FF}. All other octets (tags, lengths,
+     * every other content) must be equal, so the TLV structure is identical. The other types that
+     * use those tags in the MMS module (INTEGER/Unsigned, ENUMERATED, Identifier and other strings,
+     * OCTET STRING time values) re-encode a one-octet content unchanged, so a difference there can
+     * only come from a BOOLEAN.
      */
     static boolean sameExceptBooleanTrue(byte[] original, byte[] reencoded) {
         if (Arrays.equals(original, reencoded)) {
@@ -775,7 +801,7 @@ public final class MmsCodec {
         }
         for (int i = 0; i < original.length; i++) {
             if (original[i] != reencoded[i]
-                    && !(booleanContent[i] && original[i] != 0 && reencoded[i] == 1)) {
+                    && !(booleanContent[i] && original[i] == (byte) 0xFF && reencoded[i] == 1)) {
                 return false;
             }
         }
@@ -975,7 +1001,9 @@ public final class MmsCodec {
 
     /**
      * A copy of a GetNameList request PDU with {@code continueAfter} set, or empty if {@code
-     * requestPdu} is not a GetNameList request.
+     * requestPdu} is not a GetNameList request. {@code continueAfter} is a name as returned by
+     * {@link #decodeNameListResponse} (ISO-8859-1, one char per octet) and is encoded the same way,
+     * so the continuation carries exactly the octets the IED sent.
      */
     public static Optional<byte[]> nameListContinuation(byte[] requestPdu, String continueAfter) {
         MMSpdu pdu = decodeStrict(requestPdu);
@@ -988,8 +1016,75 @@ public final class MmsCodec {
         pdu.getConfirmedRequestPDU()
                 .getService()
                 .getGetNameList()
-                .setContinueAfter(new Identifier(continueAfter.getBytes(StandardCharsets.UTF_8)));
+                .setContinueAfter(
+                        new Identifier(continueAfter.getBytes(StandardCharsets.ISO_8859_1)));
         return Optional.of(encodeUnchecked(pdu));
+    }
+
+    /**
+     * A Read request for the given domain-specific variables (no alternate access, no
+     * specificationWithResult) with the given invokeID. Used by the proxy for its own checks (the
+     * current {@code DatSet} of a report control block).
+     */
+    public static byte[] readRequest(long invokeId, List<Variable> variables) {
+        VariableDefs list = new VariableDefs();
+        for (Variable v : variables) {
+            ObjectName.DomainSpecific ds = new ObjectName.DomainSpecific();
+            ds.setDomainID(new Identifier(v.domainId().getBytes(StandardCharsets.ISO_8859_1)));
+            ds.setItemID(new Identifier(v.itemId().getBytes(StandardCharsets.ISO_8859_1)));
+            ObjectName name = new ObjectName();
+            name.setDomainSpecific(ds);
+            VariableSpecification spec = new VariableSpecification();
+            spec.setName(name);
+            VariableDefs.SEQUENCE def = new VariableDefs.SEQUENCE();
+            def.setVariableSpecification(spec);
+            list.getSEQUENCE().add(def);
+        }
+        VariableAccessSpecification access = new VariableAccessSpecification();
+        access.setListOfVariable(list);
+        ReadRequest read = new ReadRequest();
+        read.setVariableAccessSpecification(access);
+        ConfirmedServiceRequest service = new ConfirmedServiceRequest();
+        service.setRead(read);
+        ConfirmedRequestPDU request = new ConfirmedRequestPDU();
+        request.setInvokeID(new Unsigned32(invokeId));
+        request.setService(service);
+        MMSpdu pdu = new MMSpdu();
+        pdu.setConfirmedRequestPDU(request);
+        return encodeUnchecked(pdu);
+    }
+
+    /**
+     * The results of a Read response as VisibleStrings: per access result its octets (ISO-8859-1)
+     * if it is a success of type {@code visible-string}, else empty (failure or other type). Empty
+     * as a whole if {@code bytes} is not exactly one strictly decoded Read response, if it names a
+     * variable list, or if its invokeID is not {@code invokeId}.
+     */
+    public static Optional<List<Optional<String>>> decodeReadStrings(byte[] bytes, long invokeId) {
+        MMSpdu pdu = decodeStrict(bytes);
+        if (pdu == null
+                || pdu.getConfirmedResponsePDU() == null
+                || pdu.getConfirmedResponsePDU().getInvokeID() == null
+                || pdu.getConfirmedResponsePDU().getService() == null
+                || pdu.getConfirmedResponsePDU().getService().getRead() == null) {
+            return Optional.empty();
+        }
+        OptionalLong id = unsigned32(pdu.getConfirmedResponsePDU().getInvokeID().value);
+        ReadResponse read = pdu.getConfirmedResponsePDU().getService().getRead();
+        if (id.isEmpty()
+                || id.getAsLong() != invokeId
+                || read.getVariableAccessSpecification() != null
+                || read.getListOfAccessResult() == null) {
+            return Optional.empty();
+        }
+        List<Optional<String>> out = new ArrayList<>();
+        for (AccessResult result : read.getListOfAccessResult().getAccessResult()) {
+            out.add(
+                    result.getSuccess() != null
+                            ? visibleString(result.getSuccess())
+                            : Optional.empty());
+        }
+        return Optional.of(out);
     }
 
     // --- Encoding of locally generated PDUs ---
@@ -1063,11 +1158,14 @@ public final class MmsCodec {
         return encodeUnchecked(pdu);
     }
 
-    /** GetNameList-Response with the given names. */
+    /**
+     * GetNameList-Response with the given names, encoded one octet per char (ISO-8859-1) like
+     * {@link #decodeNameListResponse} decodes them.
+     */
     public static byte[] nameListResponse(long invokeId, List<String> names, boolean moreFollows) {
         GetNameListResponse.ListOfIdentifier list = new GetNameListResponse.ListOfIdentifier();
         for (String name : names) {
-            list.getIdentifier().add(new Identifier(name.getBytes(StandardCharsets.UTF_8)));
+            list.getIdentifier().add(new Identifier(name.getBytes(StandardCharsets.ISO_8859_1)));
         }
         GetNameListResponse response = new GetNameListResponse();
         response.setListOfIdentifier(list);

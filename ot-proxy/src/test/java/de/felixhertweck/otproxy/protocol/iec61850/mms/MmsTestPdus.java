@@ -20,6 +20,7 @@ import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedResponsePDU;
 import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedServiceRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedServiceResponse;
 import com.beanit.iec61850bean.internal.mms.asn1.Data;
+import com.beanit.iec61850bean.internal.mms.asn1.DataAccessError;
 import com.beanit.iec61850bean.internal.mms.asn1.DefineNamedVariableListRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.DeleteNamedVariableListRequest;
 import com.beanit.iec61850bean.internal.mms.asn1.FileCloseRequest;
@@ -464,6 +465,28 @@ final class MmsTestPdus {
         result.setSuccess(integer(1));
         ReadResponse.ListOfAccessResult list = new ReadResponse.ListOfAccessResult();
         list.getAccessResult().add(result);
+        ReadResponse response = new ReadResponse();
+        response.setListOfAccessResult(list);
+        ConfirmedServiceResponse svc = new ConfirmedServiceResponse();
+        svc.setRead(response);
+        return confirmedResponse(invokeId, svc);
+    }
+
+    /**
+     * Read-Response with the given results; a {@code null} entry is a failure ({@code
+     * object-non-existent}).
+     */
+    static byte[] readResponse(long invokeId, Data... results) {
+        ReadResponse.ListOfAccessResult list = new ReadResponse.ListOfAccessResult();
+        for (Data data : results) {
+            AccessResult result = new AccessResult();
+            if (data != null) {
+                result.setSuccess(data);
+            } else {
+                result.setFailure(new DataAccessError(10));
+            }
+            list.getAccessResult().add(result);
+        }
         ReadResponse response = new ReadResponse();
         response.setListOfAccessResult(list);
         ConfirmedServiceResponse svc = new ConfirmedServiceResponse();

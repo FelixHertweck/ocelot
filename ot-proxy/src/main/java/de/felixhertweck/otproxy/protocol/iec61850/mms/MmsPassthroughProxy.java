@@ -34,7 +34,12 @@ import org.slf4j.LoggerFactory;
  * <p>Every session holds one of the IED's (scarce) association slots, so sessions are capped in
  * total and per client IP ({@link MmsSessionLimits}); an over-cap client is refused before any
  * upstream association is opened. Sessions without any PDU in either direction for the idle timeout
- * are closed by a watchdog.
+ * are closed by a watchdog (off by default).
+ *
+ * <p>Before a connection becomes a session it is in the handshake (COTP, then ACSE/MMS Initiate),
+ * served by josistack. Those connections are bounded by a {@link HandshakeGate} (total and per IP,
+ * absolute deadline) and josistack's message timeout, so silent clients cannot pin the transport's
+ * connection slots; {@link #stop()} closes them as well.
  */
 public class MmsPassthroughProxy {
 
@@ -61,6 +66,7 @@ public class MmsPassthroughProxy {
     private int slots;
 
     private ServerAcseSap serverSap;
+    private volatile HandshakeGate handshakes;
     private ScheduledExecutorService idleWatchdog;
     private volatile boolean running;
 
@@ -121,12 +127,25 @@ public class MmsPassthroughProxy {
         if (running) {
             return;
         }
-        serverSap = new ServerAcseSap(bindPort, 0, bindAddress, new Listener());
+        HandshakeGate gate =
+                new HandshakeGate(
+                        limits.maxHandshakes(),
+                        limits.maxHandshakesPerIp(),
+                        limits.handshakeTimeout());
+        serverSap = new ServerAcseSap(bindPort, 0, bindAddress, new Listener(), gate);
+        // Waiting for the CR and the AARQ is bounded (josistack's default is to wait forever);
+        // handleConnection() resets the timeout to 0 once the association is accepted. The
+        // upstream associations use their own ClientAcseSap timeouts and are unaffected.
+        serverSap.serverTSap.setMessageTimeout(
+                (int) Math.min(Integer.MAX_VALUE, limits.handshakeTimeout().toMillis()));
+        serverSap.serverTSap.setMaxConnections(limits.transportConnectionCap());
+        handshakes = gate;
         running = true;
         try {
             serverSap.startListening();
         } catch (IOException | RuntimeException e) {
             running = false;
+            gate.close();
             throw e;
         }
         if (limits.idleTimeoutEnabled()) {
@@ -154,6 +173,8 @@ public class MmsPassthroughProxy {
         }
         running = false;
         serverSap.stopListening();
+        // josistack leaves accepted connections alone; those still in the handshake are ours.
+        handshakes.close();
         if (idleWatchdog != null) {
             idleWatchdog.shutdownNow();
             idleWatchdog = null;
@@ -171,6 +192,12 @@ public class MmsPassthroughProxy {
     /** Number of currently active proxied sessions. */
     public int sessionCount() {
         return sessions.size();
+    }
+
+    /** Number of connections that are still in the handshake. */
+    public int handshakeCount() {
+        HandshakeGate gate = handshakes;
+        return gate != null ? gate.pendingCount() : 0;
     }
 
     /** Closes sessions without any PDU in either direction for the idle timeout. */
@@ -213,7 +240,16 @@ public class MmsPassthroughProxy {
     }
 
     private void handleConnection(AcseAssociation downstream, ByteBuffer initiateRequest) {
-        if (!running) {
+        HandshakeGate gate = handshakes;
+        if (!running || gate == null) {
+            downstream.close();
+            return;
+        }
+        // The handshake is over: leave the gate. A connection the gate no longer knows timed out
+        // (or belongs to an earlier start()) and is already being closed; it must not proceed.
+        Optional<Socket> socket = AcseSockets.socket(downstream);
+        if (socket.isEmpty() || !gate.complete(socket.get())) {
+            log.warn("MMS association dropped: handshake timed out or connection not tracked");
             downstream.close();
             return;
         }

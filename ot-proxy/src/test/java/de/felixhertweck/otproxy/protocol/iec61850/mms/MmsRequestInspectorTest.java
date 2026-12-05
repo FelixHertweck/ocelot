@@ -329,17 +329,22 @@ class MmsRequestInspectorTest {
     }
 
     @Test
-    void booleanTrueEncodedAsAnyNonZeroOctetIsAcceptedAndForwardedUnchanged() throws IOException {
+    void booleanTrueEncodedAsFfIsAcceptedAndForwardedUnchangedOtherOctetsAreNot()
+            throws IOException {
         // libiec61850 / DER encoders send TRUE as FF; iec61850bean re-encodes 01.
         MmsRequestInspector in = inspector(object(true, range(1, 1), null));
         byte[] canonical =
                 MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(MmsTestPdus.bool(true)));
-        for (int value : new int[] {0xFF, 0x80, 0x02}) {
-            byte[] pdu = MmsTestPdus.withBooleanTrueAs(canonical, 0x83, value);
-            Outcome o = run(in, pdu);
-            assertThat(o.upstream()).as("TRUE as %02X", value).hasSize(1);
-            assertThat(o.upstream().get(0)).isSameAs(pdu);
-            assertThat(evaluated.get(evaluated.size() - 1).value()).isEqualTo(1.0);
+        byte[] ff = MmsTestPdus.withBooleanTrueAs(canonical, 0x83, 0xFF);
+        Outcome o = run(in, ff);
+        assertThat(o.upstream()).hasSize(1);
+        assertThat(o.upstream().get(0)).isSameAs(ff);
+        assertThat(evaluated.get(evaluated.size() - 1).value()).isEqualTo(1.0);
+        // any other non-zero octet is not a tolerated encoding of TRUE: undecodable, denied
+        for (int value : new int[] {0x80, 0x02}) {
+            Outcome other = run(in, MmsTestPdus.withBooleanTrueAs(canonical, 0x83, value));
+            assertThat(other.upstream()).as("TRUE as %02X", value).isEmpty();
+            assertThat(other.downstream()).as("TRUE as %02X", value).hasSize(1);
         }
         // FALSE (00) is not affected: out of the range [1, 1]
         assertThat(write(in, MmsTestPdus.bool(false)).forwarded()).isFalse();

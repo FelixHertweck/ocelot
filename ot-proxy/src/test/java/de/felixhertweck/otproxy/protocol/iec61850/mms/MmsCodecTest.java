@@ -35,7 +35,7 @@ class MmsCodecTest {
 
     @Test
     void booleanToleranceIsLimitedToBooleanContentOctets() {
-        // [3] BOOLEAN (Data.boolean) inside a constructed TLV, TRUE as FF / 80
+        // [3] BOOLEAN (Data.boolean) / [1] (moreFollows) inside a constructed TLV, TRUE as FF
         assertThat(
                         MmsCodec.sameExceptBooleanTrue(
                                 bytes(0xA0, 0x03, 0x83, 0x01, 0xFF),
@@ -43,9 +43,18 @@ class MmsCodecTest {
                 .isTrue();
         assertThat(
                         MmsCodec.sameExceptBooleanTrue(
-                                bytes(0xA0, 0x03, 0x81, 0x01, 0x80),
+                                bytes(0xA0, 0x03, 0x81, 0x01, 0xFF),
                                 bytes(0xA0, 0x03, 0x81, 0x01, 0x01)))
                 .isTrue();
+        // only FF (DER) is tolerated besides the canonical 01: other non-zero octets are not
+        for (int other : new int[] {0x80, 0x02, 0x7F, 0xFE}) {
+            assertThat(
+                            MmsCodec.sameExceptBooleanTrue(
+                                    bytes(0xA0, 0x03, 0x83, 0x01, other),
+                                    bytes(0xA0, 0x03, 0x83, 0x01, 0x01)))
+                    .as("TRUE as %02X", other)
+                    .isFalse();
+        }
         // same diff under a tag that is no BOOLEAN in MMS ([5] = Data.integer/unsigned is [6])
         assertThat(
                         MmsCodec.sameExceptBooleanTrue(
