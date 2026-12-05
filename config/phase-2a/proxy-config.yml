@@ -6,17 +6,10 @@
 # (relay.icd) mirrors the same references:
 #   SIP1CB1/XCBR1.Pos                          — circuit breaker (ctlModel=status-only)
 #   SIP1CB1/CSWI1.Pos                          — switch controller (actual control path;
-#                                                ctlModel=4 sbo-enhanced on the device,
-#                                                normalised to 2 sbo-normal downstream)
+#                                                ctlModel=4 sbo-enhanced on the device)
 #   SIP1VI3p1_OperationalValues/PPRE_MMXU1.*   — power/frequency (Hz, TotW)
 #   SIP1VI3p1_OperationalValues/RPRE_MMXU1.*   — currents/voltages (A, PPV)
 #   SIP1VI3p1_5051OC3phase1/ID_PTOC1.*         — overcurrent protection (Str, Op)
-#
-# The proxy mirrors the upstream IED model on startup and enforces rules on control Operate calls.
-# Operates on allowed objects with allow_write:true are forwarded to the IED; denied ones return
-# an MMS ServiceError. The read allow-list below names every data-carrying Logical Node, so the
-# LN-granularity model pruning removes nothing: the full 21-LD topology stays enumerable and
-# readable, same as Phase 2b (see ot-proxy/README.md "IEC 61850 limitations").
 
 protocol: iec61850
 
@@ -33,7 +26,7 @@ proxy:
 
 rules:
   default_action: DENY             # block everything not explicitly listed below
-  default_on_violation: REJECT     # REJECT = MMS ServiceError (SILENT_DROP/DISCONNECT not supported for IEC)
+  default_on_violation: REJECT
 
   default_rate_limit:
     write:
@@ -51,11 +44,7 @@ rules:
       allow_write: false
 
     # --- Switch controller (CSWI) — actual control path on physical SIPROTEC ---
-    # ctlModel=4 (sbo-with-enhanced-security) on the physical device. The proxy normalises this
-    # to ctlModel=2 (sbo-with-normal-security) for downstream clients — scalar plus a structural
-    # fixup (add SBO, drop SBOw/Oper.operTm) — because iec61850bean's server implements only
-    # normal-security control. Upstream the proxy still issues the real enhanced SelectWithValue.
-    # See ot-proxy/README.md "Enhanced-security control normalization".
+    # ctlModel=4 (sbo-with-enhanced-security) on the physical device.
     #
     # Variant A (commented out): block all operates
     # - reference: "SIP1CB1/CSWI1.Pos"

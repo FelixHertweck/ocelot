@@ -23,6 +23,14 @@
       <version>${iec61850bean.version}</version>
     </dependency>
 
+    <!-- BER types used by the generated MMS codec (iec61850bean declares it runtime-only);
+         keep in sync with the asn1bean version iec61850bean depends on -->
+    <dependency>
+      <groupId>com.beanit</groupId>
+      <artifactId>asn1bean</artifactId>
+      <version>1.12.0</version>
+    </dependency>
+
     <!-- YAML Config -->
     <dependency>
       <groupId>org.yaml</groupId>

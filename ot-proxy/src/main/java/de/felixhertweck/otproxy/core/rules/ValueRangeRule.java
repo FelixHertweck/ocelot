@@ -13,20 +13,29 @@ public class ValueRangeRule implements Rule {
         ValueRangeConfig range = config.getValueRange();
         if (range == null) return RuleResult.allow();
 
-        int value = request.value();
-        if (value < range.getMin() || value > range.getMax()) {
+        double value = request.value();
+        // Negated form so that NaN (which compares false everywhere) is rejected, not accepted.
+        if (!(value >= range.getMin() && value <= range.getMax())) {
             return RuleResult.deny(
                     ViolationAction.parse(config.getOnViolation()),
                     "Value "
-                            + value
+                            + format(value)
                             + " out of allowed range ["
-                            + range.getMin()
+                            + format(range.getMin())
                             + ", "
-                            + range.getMax()
+                            + format(range.getMax())
                             + "]"
                             + " for "
                             + request.target());
         }
         return RuleResult.allow();
+    }
+
+    /** Prints integral values without a fractional part so messages match the former int output. */
+    public static String format(double v) {
+        if (v == Math.rint(v) && Math.abs(v) < 1e15) {
+            return Long.toString((long) v);
+        }
+        return Double.toString(v);
     }
 }

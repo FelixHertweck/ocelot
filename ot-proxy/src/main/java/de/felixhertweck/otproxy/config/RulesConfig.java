@@ -9,6 +9,7 @@ public class RulesConfig {
     private DirectionalRateLimitConfig defaultRateLimit;
     private List<RegisterRuleConfig> registers = new ArrayList<>();
     private List<Iec61850PointRuleConfig> objects = new ArrayList<>();
+    private Iec61850ServicesConfig iec61850Services = new Iec61850ServicesConfig();
 
     public DirectionalActionConfig getDefaultAction() {
         return defaultAction;
@@ -72,5 +73,15 @@ public class RulesConfig {
 
     public void setObjects(List<Iec61850PointRuleConfig> objects) {
         this.objects = objects;
+    }
+
+    /** IEC 61850 service policy (reports, data sets, files, readable FCs). Never {@code null}. */
+    public Iec61850ServicesConfig getIec61850Services() {
+        return iec61850Services;
+    }
+
+    public void setIec61850Services(Iec61850ServicesConfig iec61850Services) {
+        this.iec61850Services =
+                iec61850Services != null ? iec61850Services : new Iec61850ServicesConfig();
     }
 }

@@ -1,6 +1,6 @@
 # IEC 61850 Protection Relay Simulator
 
-A software-simulated IEC 61850 protection relay built with Java and [iec61850bean](https://github.com/beanit/iec61850bean). It exposes a realistic IED data model (PTOC, XCBR, CSWI, MMXU) over MMS and runs a background simulation that generates dynamic telemetry. Modelled after the physical Siemens SIPROTEC 5 used in Phase 2a — control path, control model and data model match the real device. Designed as a deterministic, observable target for attack scenario deployments in the CAVE testbed.
+A software-simulated IEC 61850 protection relay built with Java and [iec61850bean](https://github.com/beanit/iec61850bean). It exposes a realistic IED data model (PTOC, XCBR, CSWI, MMXU) over MMS and runs a background simulation that generates dynamic telemetry. Modelled after the physical Siemens SIPROTEC 5 used in Phase 2a — control path and data model match the real device; the control model does not (see below). Designed as a deterministic, observable target for attack scenario deployments in the CAVE testbed.
 
 ## IED Data Model
 
@@ -35,8 +35,10 @@ The breaker starts **closed** on every container start.
 `XCBR1.Pos` is **status-only** (`ctlModel=0`) — it mirrors the breaker position but cannot be
 operated directly; a write attempt is rejected (matching the physical SIPROTEC 5, where XCBR1
 is not directly controllable). The actual control path is `CSWI1.Pos`, using
-`sbo-with-normal-security` (`ctlModel=2`) — the same control model the Phase 2a OT proxy exposes
-to downstream clients for the physical device.
+`sbo-with-normal-security` (`ctlModel=2`). The physical SIPROTEC 5 uses
+`sbo-with-enhanced-security` (`ctlModel=4`) and the OT proxy passes the real control model through
+unchanged, so the simulator and the physical IED differ here; whether the simulator should move to
+`ctlModel=4` is an open decision (`iec61850bean`'s server only implements normal security).
 
 **To open:** `Control.Select` on `RelayIEDPROT/CSWI1.Pos`, then `Control.Operate(ctlVal=false)`.  
 **To close:** `Control.Select` on `RelayIEDPROT/CSWI1.Pos`, then `Control.Operate(ctlVal=true)`.
@@ -136,7 +138,7 @@ does not match the physical SIPROTEC 5):
 
 - Circuit breaker control **moved from `XCBR1.Pos` (`ctlModel=1`, direct-with-normal-security) to
   `CSWI1.Pos` (`ctlModel=2`, sbo-with-normal-security, requires Select before Operate)** — matching
-  the real device (`config/phase-2a/proxy-config.yml`, `config/phase-2a/reset.py`). `XCBR1.Pos` is
+  the real device's control path (not its `ctlModel`, which is 4 on the SIPROTEC) (`config/phase-2a/proxy-config.yml`, `config/phase-2a/reset.py`). `XCBR1.Pos` is
   now status-only and rejects operate attempts.
 - PTOC `Op.general` now trips the breaker instead of being purely cosmetic; pickup now elevates
   the simulated current instead of firing independently of it.

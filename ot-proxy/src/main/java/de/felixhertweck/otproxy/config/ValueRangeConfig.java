@@ -1,22 +1,22 @@
 package de.felixhertweck.otproxy.config;
 
 public class ValueRangeConfig {
-    private int min = 0;
-    private int max = Integer.MAX_VALUE;
+    private double min = 0;
+    private double max = Integer.MAX_VALUE;
 
-    public int getMin() {
+    public double getMin() {
         return min;
     }
 
-    public void setMin(int min) {
+    public void setMin(double min) {
         this.min = min;
     }
 
-    public int getMax() {
+    public double getMax() {
         return max;
     }
 
-    public void setMax(int max) {
+    public void setMax(double max) {
         this.max = max;
     }
 }

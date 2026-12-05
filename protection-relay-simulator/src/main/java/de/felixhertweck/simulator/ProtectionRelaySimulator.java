@@ -185,9 +185,9 @@ public class ProtectionRelaySimulator {
     private void initCtlModel() {
         // XCBR1.Pos is status-only on the physical SIPROTEC — not directly controllable.
         setCtlModel(Iec61850References.XCBR_POS_CTL_MODEL, (byte) 0, "XCBR1.Pos");
-        // CSWI1.Pos is the actual control path. The physical SIPROTEC uses ctlModel 4, but this
-        // simulator serves 2 — matching the proxy's downstream view, which is what an agent sees
-        // (see Iec61850ControlModelNormalizer for why enhanced security is normalised away).
+        // CSWI1.Pos is the actual control path. The physical SIPROTEC uses ctlModel 4 (which the
+        // MMS pass-through proxy forwards unchanged); this simulator serves 2 because the
+        // iec61850bean ServerSap supports only ctlModel 1/2 (no SBOw/Cancel/CommandTermination).
         setCtlModel(Iec61850References.CSWI_POS_CTL_MODEL, (byte) 2, "CSWI1.Pos");
     }
 

@@ -4,6 +4,10 @@ public class ListenConfig {
     private String host = "0.0.0.0";
     private int port = 5020;
 
+    // IEC 61850 only: every proxied client gets its own association to the IED, whose association
+    // slots are scarce. Over-cap clients are refused before an upstream association is opened.
+    private int maxSessions = 8;
+
     public String getHost() {
         return host;
     }
@@ -18,5 +22,14 @@ public class ListenConfig {
 
     public void setPort(int port) {
         this.port = port;
+    }
+
+    /** IEC 61850: maximum concurrent proxied sessions (default 8, must be at least 1). */
+    public int getMaxSessions() {
+        return maxSessions;
+    }
+
+    public void setMaxSessions(int maxSessions) {
+        this.maxSessions = maxSessions;
     }
 }
