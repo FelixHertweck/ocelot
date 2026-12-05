@@ -718,13 +718,8 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                 || parsed.get().path().isEmpty()) {
             return false;
         }
-        String key = ruleKey(parsed.get().dataObjectKey().orElseThrow());
-        return evaluate(
-                        key,
-                        "GetVariableAccessAttributes",
-                        Double.NaN,
-                        RuleEngine.Check.WHITELIST_ONLY)
-                == null;
+        return controlPermitted(
+                ruleKey(parsed.get().dataObjectKey().orElseThrow()), "GetVariableAccessAttributes");
     }
 
     /**
@@ -736,8 +731,20 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                 || !CTL_MODEL.equalsIgnoreCase(ref.path().get(1))) {
             return false;
         }
-        String key = ruleKey(ref.dataObjectKey().orElseThrow());
-        return evaluate(key, "read ctlModel", Double.NaN, RuleEngine.Check.WHITELIST_ONLY) == null;
+        return controlPermitted(ruleKey(ref.dataObjectKey().orElseThrow()), "read ctlModel");
+    }
+
+    /**
+     * Whether the control rule of {@code key} allows writing, for the two set-up lookups above.
+     * They are not control requests themselves, so the handlers are not notified: a lookup of an
+     * object that may not be written must not be reported as a write violation.
+     */
+    private boolean controlPermitted(String key, String kind) {
+        WriteRequest request = new WriteRequest(PROTOCOL, key, Double.NaN, sourceIp, Instant.now());
+        boolean allowed = pipeline.check(request, RuleEngine.Check.WHITELIST_ONLY).allowed();
+        log.debug(
+                "ip={} {} {}: control rule {}", sourceIp, kind, key, allowed ? "allows" : "denies");
+        return allowed;
     }
 
     // --- Name lists and data sets ---

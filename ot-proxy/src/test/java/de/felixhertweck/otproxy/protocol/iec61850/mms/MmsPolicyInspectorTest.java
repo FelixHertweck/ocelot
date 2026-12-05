@@ -1104,6 +1104,8 @@ class MmsPolicyInspectorTest {
         Io otherCtlModel = down(in, MmsTestPdus.read(95, "XCBR2$CF$Pos$ctlModel"));
         assertThat(otherCtlModel.forwarded()).isFalse();
         assertThat(failureCodes(otherCtlModel)).containsExactly(10L);
+        // set-up lookups are not control requests: no write violation is reported for them
+        assertThat(evaluated).isEmpty();
         // ctlModel of a hidden LN cannot become a data set member (reported values)
         assertThat(
                         down(

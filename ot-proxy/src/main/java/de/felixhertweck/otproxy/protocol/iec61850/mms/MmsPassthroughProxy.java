@@ -189,6 +189,11 @@ public class MmsPassthroughProxy {
         log.info("MMS pass-through proxy stopped");
     }
 
+    /** Address the proxy binds to; {@code null} means all interfaces. */
+    public InetAddress bindAddress() {
+        return bindAddress;
+    }
+
     /** Number of currently active proxied sessions. */
     public int sessionCount() {
         return sessions.size();

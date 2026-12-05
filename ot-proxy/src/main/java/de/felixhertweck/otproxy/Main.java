@@ -2,6 +2,8 @@ package de.felixhertweck.otproxy;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -94,9 +96,10 @@ public class Main {
 
     /** Builds the IEC 61850 proxy from the configuration (not yet started). */
     public static MmsPassthroughProxy createIec61850Proxy(
-            ProxyConfig config, RequestPipeline pipeline) {
+            ProxyConfig config, RequestPipeline pipeline) throws UnknownHostException {
+        String host = config.getProxy().getListen().getHost();
         return new MmsPassthroughProxy(
-                null,
+                host == null || host.isBlank() ? null : InetAddress.getByName(host),
                 config.getProxy().getListen().getPort(),
                 config.getProxy().getUpstream().getHost(),
                 config.getProxy().getUpstream().getPort(),

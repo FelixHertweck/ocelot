@@ -37,10 +37,11 @@ public record MmsSessionLimits(
         if (idleTimeout == null || idleTimeout.isNegative()) {
             throw new IllegalArgumentException("idle_timeout_seconds must not be negative");
         }
+        // josistack takes whole milliseconds and treats 0 as "wait forever"
         if (handshakeTimeout == null
                 || handshakeTimeout.isNegative()
-                || handshakeTimeout.isZero()) {
-            throw new IllegalArgumentException("handshake timeout must be positive");
+                || handshakeTimeout.toMillis() < 1) {
+            throw new IllegalArgumentException("handshake timeout must be at least 1 ms");
         }
         if (maxHandshakes < 1 || maxHandshakesPerIp < 1) {
             throw new IllegalArgumentException(

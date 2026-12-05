@@ -409,6 +409,21 @@ class ConfigLoaderTest {
         }
     }
 
+    @Test
+    void handshakeTimeoutBelowOneMillisecondIsRejected() {
+        // josistack would read 0 ms as "wait forever"
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                new MmsSessionLimits(
+                                        8,
+                                        4,
+                                        java.time.Duration.ZERO,
+                                        java.time.Duration.ofNanos(500_000),
+                                        16,
+                                        4))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private ProxyConfig load(String yaml) {
         return ConfigLoader.load(new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
     }
