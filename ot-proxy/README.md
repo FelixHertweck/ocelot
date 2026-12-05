@@ -17,7 +17,7 @@ Client → [Proxy Listener] → [Pipeline] → [Upstream Connector] → OT Devic
   the bytes.
 - **IEC 61850** is an *MMS-level pass-through* proxy. Every downstream association is paired with
   its own upstream association to the IED; MMS requests are inspected, and allowed requests are
-  forwarded byte-for-byte while denied requests are answered by the proxy itself (same `invokeID`)
+  forwarded as the proxy decoded them while denied requests are answered by the proxy itself (same `invokeID`)
   and never reach the IED. IED answers are never modified. The IED therefore keeps all state (selections, reports, real
   `ctlModel`); the client sees the real device. Built on the public `iec61850bean` ACSE classes and
   its generated MMS codec (`internal` package, version pinned, used only in `MmsCodec`).
@@ -108,11 +108,11 @@ rules:
 ## IEC 61850 (MMS) configuration
 
 **How it works.** Each client association gets its own association to the IED and MMS PDUs are
-passed through. The proxy checks **requests only**: an allowed request is forwarded unchanged, a
-denied one is answered by the proxy itself with the same `invokeID` and never reaches the IED.
+passed through. The proxy checks **requests only**: an allowed request is forwarded (re-encoded
+as checked), a denied one is answered by the proxy itself with the same `invokeID` and never reaches the IED.
 Everything the IED sends (answers, reports, `CommandTermination`) is forwarded unchanged, so the
-IED keeps all state and the client sees the real device. A request the proxy does not fully
-understand is denied. Details: [ADR](../docs/adrs/Iec61850MmsPassthrough.md).
+IED keeps all state and the client sees the real device. A request the proxy cannot decode is dropped,
+and unsupported services are denied. Details: [ADR](../docs/adrs/Iec61850MmsPassthrough.md).
 
 Minimal config (rule keys are data objects, `LD/LN.DO`, without attribute suffix):
 

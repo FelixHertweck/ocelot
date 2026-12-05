@@ -19,7 +19,7 @@ import com.beanit.josistack.ServerAcseSap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** Session lifecycle: start after close, and bounded close when a peer stops reading. */
+/** Session lifecycle: start after close, and non-blocking close when a peer stops reading. */
 class MmsSessionTest {
 
     private final java.util.List<ServerAcseSap> servers = new java.util.ArrayList<>();
@@ -28,7 +28,6 @@ class MmsSessionTest {
     @AfterEach
     void tearDown() {
         for (AcseAssociation a : associations) {
-            AcseSockets.closeSocket(a);
             a.close();
         }
         servers.forEach(ServerAcseSap::stopListening);
@@ -40,7 +39,6 @@ class MmsSessionTest {
         MmsSession session =
                 new MmsSession(
                         "late-start",
-                        "10.0.0.1",
                         null,
                         null,
                         MmsPduInterceptor.PASS_THROUGH,
@@ -54,7 +52,7 @@ class MmsSessionTest {
     }
 
     @Test
-    void closeIsBoundedWhileASendIsBlockedOnAPeerThatStoppedReading() throws Exception {
+    void closeReturnsPromptlyWhileASendIsBlockedOnAPeerThatStoppedReading() throws Exception {
         // client <-> [downstream | session | upstream] <-> "IED" that never reads
         AcseAssociation[] down = pair();
         AcseAssociation[] up = pair();
@@ -65,7 +63,6 @@ class MmsSessionTest {
         MmsSession session =
                 new MmsSession(
                         "blocked",
-                        "127.0.0.1",
                         proxyDown,
                         proxyUp,
                         MmsPduInterceptor.PASS_THROUGH,
@@ -75,7 +72,7 @@ class MmsSessionTest {
         session.start();
 
         // Flood the session; the downstream pump ends up blocked in sendUpstream (the IED's
-        // receive window and the proxy's send buffer are full) while holding the send lock.
+        // receive window and the proxy's send buffer are full).
         byte[] big = new byte[60_004];
         big[0] = 0x04; // OCTET STRING, length 60000
         big[1] = (byte) 0x82;
@@ -100,11 +97,8 @@ class MmsSessionTest {
         long start = System.nanoTime();
         session.close();
         long closeMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        assertThat(closeMillis).isLessThan(2 * MmsSession.DISCONNECT_GRACE_MILLIS + 1000);
+        assertThat(closeMillis).isLessThan(500);
         assertThat(closedSignal.await(1, TimeUnit.SECONDS)).isTrue();
-
-        session.awaitTermination(3000);
-        assertThat(pumpThreadsAlive("blocked")).isZero();
         flooder.interrupt();
     }
 

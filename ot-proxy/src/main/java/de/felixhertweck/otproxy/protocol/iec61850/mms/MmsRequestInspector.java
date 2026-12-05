@@ -28,19 +28,21 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Policy enforcement point for MMS requests (ADR "IEC 61850 Proxy as MMS-Level Pass-Through",
- * sections 3 and 4). Allowed requests are forwarded as the exact received bytes; denied requests
- * are answered locally with the same invokeID and never reach the IED. Anything not fully
- * understood is denied (fail-closed). Only requests are inspected: nothing the IED sends back is
- * looked at or changed, so this class keeps no per-request state.
- *
- * <p>Instances returned by {@link #forSession(String)} carry the client's IP address for logging
- * and rule evaluation; the instance created by the public constructors is only a template.
+ * sections 3 and 4). Allowed requests are forwarded as the proxy decoded and re-encoded them
+ * ({@link ConfirmedRequest#encoded()}); denied requests are answered locally with the same invokeID
+ * and never reach the IED. Anything not fully understood is dropped or denied (fail-closed). Only
+ * requests are inspected: nothing the IED sends back is looked at or changed, so this class is
+ * stateless and one instance serves all sessions.
  */
 public class MmsRequestInspector implements MmsPduInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(MmsRequestInspector.class);
 
     private static final String PROTOCOL = "iec61850";
+
+    /** Source identifier in rule evaluation: the proxy does not know the client's address. */
+    private static final String SOURCE = "mms";
+
     private static final String FC_CO = "CO";
     private static final String FC_BR = "BR";
     private static final String FC_RP = "RP";
@@ -87,44 +89,21 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     private final MmsReadPolicy readPolicy;
     private final Iec61850ServicesConfig services;
     private final Map<String, String> ruleKeys;
-    private final String sourceIp;
 
-    /**
-     * Creates the session-independent template with every read allowed and the default
-     * (restrictive) service policy; use {@link #forSession(String)} per client.
-     */
+    /** Creates the inspector with every read allowed and the default (restrictive) services. */
     public MmsRequestInspector(RequestPipeline pipeline) {
         this(pipeline, null);
     }
 
-    /** Creates the template with read/service policy taken from {@code rules}. */
+    /** Creates the inspector with read/service policy taken from {@code rules}. */
     public MmsRequestInspector(RequestPipeline pipeline, RulesConfig rules) {
-        this(
-                pipeline,
-                MmsReadPolicy.from(rules),
+        this.pipeline = pipeline;
+        this.readPolicy = MmsReadPolicy.from(rules);
+        this.services =
                 rules != null && rules.getIec61850Services() != null
                         ? rules.getIec61850Services()
-                        : new Iec61850ServicesConfig(),
-                ruleKeyIndex(rules),
-                "unknown");
-    }
-
-    private MmsRequestInspector(
-            RequestPipeline pipeline,
-            MmsReadPolicy readPolicy,
-            Iec61850ServicesConfig services,
-            Map<String, String> ruleKeys,
-            String sourceIp) {
-        this.pipeline = pipeline;
-        this.readPolicy = readPolicy;
-        this.services = services;
-        this.ruleKeys = ruleKeys;
-        this.sourceIp = sourceIp;
-    }
-
-    @Override
-    public MmsPduInterceptor forSession(String peerAddress) {
-        return new MmsRequestInspector(pipeline, readPolicy, services, ruleKeys, peerAddress);
+                        : new Iec61850ServicesConfig();
+        this.ruleKeys = ruleKeyIndex(rules);
     }
 
     /**
@@ -172,30 +151,15 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         if (decoded instanceof MmsCodec.ConcludeRequest) {
             toUpstream.send(pdu);
         } else if (decoded instanceof ConfirmedRequest request) {
-            inspect(request, pdu, toUpstream, toDownstream);
+            inspect(request, toUpstream, toDownstream);
         } else if (decoded instanceof MmsCodec.Undecodable u) {
-            if (u.confirmedRequestInvokeId().isPresent()) {
-                log.warn("[BLOCKED] ip={} undecodable request: {}", sourceIp, u.reason());
-                toDownstream.send(
-                        MmsCodec.serviceErrorDenied(
-                                u.confirmedRequestInvokeId().getAsLong(),
-                                "request not supported by proxy"));
-            } else if (u.invalidInvokeId()) {
-                log.warn("[BLOCKED] ip={} request rejected: {}", sourceIp, u.reason());
-                toDownstream.send(MmsCodec.rejectInvalidInvokeId());
-            } else {
-                log.warn("[BLOCKED] ip={} undecodable PDU dropped: {}", sourceIp, u.reason());
-            }
+            log.warn("[BLOCKED] undecodable PDU dropped: {}", u.reason());
         } else if (decoded instanceof MmsCodec.OtherPdu other) {
-            log.warn(
-                    "[BLOCKED] ip={} unexpected {} PDU from client dropped",
-                    sourceIp,
-                    other.kind());
+            log.warn("[BLOCKED] unexpected {} PDU from client dropped", other.kind());
         }
     }
 
-    private void inspect(
-            ConfirmedRequest request, byte[] pdu, MmsPduSink toUpstream, MmsPduSink toDownstream)
+    private void inspect(ConfirmedRequest request, MmsPduSink toUpstream, MmsPduSink toDownstream)
             throws IOException {
         long id = request.invokeId();
         switch (request.service()) {
@@ -205,27 +169,23 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                     GET_NAME_LIST,
                     GET_VARIABLE_ACCESS_ATTRIBUTES,
                     GET_NAMED_VARIABLE_LIST_ATTRIBUTES ->
-                    toUpstream.send(pdu);
-            case WRITE ->
-                    respond(checkWrite(request), request, true, pdu, toUpstream, toDownstream);
-            case READ -> respond(checkRead(request), request, false, pdu, toUpstream, toDownstream);
+                    toUpstream.send(request.encoded());
+            case WRITE -> respond(checkWrite(request), request, true, toUpstream, toDownstream);
+            case READ -> respond(checkRead(request), request, false, toUpstream, toDownstream);
             case DEFINE_NAMED_VARIABLE_LIST ->
-                    forwardUnlessDenied(
-                            checkDefine(request), request, pdu, toUpstream, toDownstream);
+                    forwardUnlessDenied(checkDefine(request), request, toUpstream, toDownstream);
             case DELETE_NAMED_VARIABLE_LIST ->
                     forwardUnlessDenied(
                             services.isAllowDynamicDatasets()
                                     ? null
                                     : "DeleteNamedVariableList not permitted",
                             request,
-                            pdu,
                             toUpstream,
                             toDownstream);
             case FILE_OPEN, FILE_READ, FILE_CLOSE, FILE_DIRECTORY ->
                     forwardUnlessDenied(
                             services.isAllowFiles() ? null : "file services not permitted",
                             request,
-                            pdu,
                             toUpstream,
                             toDownstream);
             case FILE_DELETE, UNKNOWN ->
@@ -234,22 +194,18 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     }
 
     private void forwardUnlessDenied(
-            String denial,
-            ConfirmedRequest request,
-            byte[] pdu,
-            MmsPduSink toUpstream,
-            MmsPduSink toDownstream)
+            String denial, ConfirmedRequest request, MmsPduSink toUpstream, MmsPduSink toDownstream)
             throws IOException {
         if (denial == null) {
-            log.debug("[ALLOWED] ip={} {}", sourceIp, request.service());
-            toUpstream.send(pdu);
+            log.debug("[ALLOWED] {}", request.service());
+            toUpstream.send(request.encoded());
         } else {
             toDownstream.send(deny(request.invokeId(), denial));
         }
     }
 
     private byte[] deny(long invokeId, String reason) {
-        log.warn("[BLOCKED] ip={} {}", sourceIp, reason);
+        log.warn("[BLOCKED] {}", reason);
         return MmsCodec.serviceErrorDenied(invokeId, reason);
     }
 
@@ -257,12 +213,11 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             Verdict verdict,
             ConfirmedRequest request,
             boolean write,
-            byte[] pdu,
             MmsPduSink toUpstream,
             MmsPduSink toDownstream)
             throws IOException {
         if (verdict.allowed()) {
-            toUpstream.send(pdu);
+            toUpstream.send(request.encoded());
             return;
         }
         long[] itemCodes = verdict.itemCodes();
@@ -328,11 +283,11 @@ public class MmsRequestInspector implements MmsPduInterceptor {
         // Pass 2: only now consume write rate-limit budget, so a denied request costs nothing.
         for (RateLimited item : rateLimited) {
             WriteRequest wr =
-                    new WriteRequest(PROTOCOL, item.key(), item.value(), sourceIp, Instant.now());
+                    new WriteRequest(PROTOCOL, item.key(), item.value(), SOURCE, Instant.now());
             RuleResult result = pipeline.processRateLimit(wr);
             if (!result.allowed()) {
                 String reason = result.reason() != null ? result.reason() : "rate limit exceeded";
-                log.warn("[BLOCKED] ip={} Oper {} reason={}", sourceIp, item.key(), reason);
+                log.warn("[BLOCKED] Oper {} reason={}", item.key(), reason);
                 return new Verdict(reason, allDenied(vars.size()));
             }
         }
@@ -357,7 +312,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             if (!services.isAllowReports()) {
                 return deniedItem("write to " + name + ": report control writes not permitted");
             }
-            log.info("[ALLOWED] ip={} RCB write {}", sourceIp, name);
+            log.info("[ALLOWED] RCB write {}", name);
             return ItemCheck.OK;
         }
         if (!FC_CO.equalsIgnoreCase(ref.fc())) {
@@ -432,7 +387,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
             RuleResult result = pipeline.processRead(key, now);
             if (!result.allowed()) {
                 String reason = result.reason() != null ? result.reason() : "read rate limit";
-                log.warn("[BLOCKED] ip={} read {} reason={}", sourceIp, key, reason);
+                log.warn("[BLOCKED] read {} reason={}", key, reason);
                 return new Verdict(reason, items > 0 ? allDenied(items) : null);
             }
         }
@@ -465,7 +420,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                     "read of " + variable.itemId() + " would implicitly select (contains SBO)");
         }
         rateKeys.add(ruleKey(ref.dataObjectKey().orElse(ref.domainId() + "/" + ref.ln())));
-        log.debug("[ALLOWED] ip={} read {}", sourceIp, name);
+        log.debug("[ALLOWED] read {}", name);
         return ItemCheck.OK;
     }
 
@@ -525,20 +480,14 @@ public class MmsRequestInspector implements MmsPduInterceptor {
 
     /** Runs the rule pipeline; returns null when allowed, else the denial reason. */
     private String evaluate(String key, String kind, double value, RuleEngine.Check check) {
-        WriteRequest request = new WriteRequest(PROTOCOL, key, value, sourceIp, Instant.now());
+        WriteRequest request = new WriteRequest(PROTOCOL, key, value, SOURCE, Instant.now());
         RuleResult result = pipeline.process(request, check);
         String shown = Double.isNaN(value) ? "-" : ValueRangeRule.format(value);
         if (!result.allowed()) {
-            log.warn(
-                    "[BLOCKED] ip={} {} {} value={} reason={}",
-                    sourceIp,
-                    kind,
-                    key,
-                    shown,
-                    result.reason());
+            log.warn("[BLOCKED] {} {} value={} reason={}", kind, key, shown, result.reason());
             return result.reason() != null ? result.reason() : "denied by rule";
         }
-        log.info("[ALLOWED] ip={} {} {} value={}", sourceIp, kind, key, shown);
+        log.info("[ALLOWED] {} {} value={}", kind, key, shown);
         return null;
     }
 
@@ -547,7 +496,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     }
 
     private String blocked(String reason) {
-        log.warn("[BLOCKED] ip={} {}", sourceIp, reason);
+        log.warn("[BLOCKED] {}", reason);
         return reason;
     }
 }

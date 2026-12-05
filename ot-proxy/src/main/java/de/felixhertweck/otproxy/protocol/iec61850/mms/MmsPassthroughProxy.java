@@ -2,10 +2,8 @@ package de.felixhertweck.otproxy.protocol.iec61850.mms;
 
 import java.io.IOException;
 import java.net.InetAddress;
-import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
@@ -168,12 +166,10 @@ public class MmsPassthroughProxy {
             downstream.close();
             return;
         }
-        String peer = peerAddress(downstream);
         // Before anything is opened upstream: an over-cap client must not cost an IED slot.
         if (!slots.tryAcquire()) {
             log.warn(
-                    "MMS association from {} refused: session limit reached (max_sessions={})",
-                    peer,
+                    "MMS association refused: session limit reached (max_sessions={})",
                     maxSessions);
             // No MMS reject is possible before accept(); dropping the connection aborts it.
             downstream.close();
@@ -203,10 +199,9 @@ public class MmsPassthroughProxy {
         MmsSession session =
                 new MmsSession(
                         id,
-                        peer,
                         downstream,
                         upstream,
-                        interceptor.forSession(peer),
+                        interceptor,
                         s -> {
                             sessions.remove(s);
                             slots.release();
@@ -216,21 +211,8 @@ public class MmsPassthroughProxy {
             session.close();
             return;
         }
-        log.info("MMS session {} established ({})", id, peer);
+        log.info("MMS session {} established", id);
         session.start(); // spawns nothing if a concurrent stop() already closed the session
-    }
-
-    /**
-     * IP address of the downstream peer (see {@link AcseSockets}). Returns {@code "unknown"} if it
-     * cannot be determined.
-     */
-    static String peerAddress(AcseAssociation association) {
-        Optional<Socket> socket = AcseSockets.socket(association);
-        if (socket.isPresent() && socket.get().getInetAddress() != null) {
-            return socket.get().getInetAddress().getHostAddress();
-        }
-        log.warn("Could not determine downstream peer address");
-        return "unknown";
     }
 
     private AcseAssociation associateUpstream(ByteBuffer initiateRequest) throws IOException {

@@ -41,18 +41,18 @@ class MmsRequestInspectorTest {
     // --- Operate ---
 
     @Test
-    void allowedOperateIsForwardedByteIdentical() throws IOException {
+    void allowedOperateIsForwardedAsEncoded() throws IOException {
         byte[] pdu =
                 MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(MmsTestPdus.bool(true)));
         Outcome o = run(inspector(object(true, range(0, 1), null)), pdu);
 
         assertThat(o.upstream()).hasSize(1);
-        assertThat(o.upstream().get(0)).isSameAs(pdu).isEqualTo(pdu);
+        assertThat(o.upstream().get(0)).isEqualTo(pdu);
         assertThat(o.downstream()).isEmpty();
         assertThat(evaluated).hasSize(1);
         assertThat(evaluated.get(0).target()).isEqualTo(KEY);
         assertThat(evaluated.get(0).value()).isEqualTo(1.0);
-        assertThat(evaluated.get(0).sourceIp()).isEqualTo("10.1.2.3");
+        assertThat(evaluated.get(0).sourceIp()).isEqualTo("mms");
         assertThat(evaluated.get(0).protocol()).isEqualTo("iec61850");
     }
 
@@ -269,7 +269,7 @@ class MmsRequestInspectorTest {
     }
 
     @Test
-    void identifiersWithNulOrOtherCharactersAreNeverForwarded() throws IOException {
+    void identifiersWithNulOrOtherCharactersAreDropped() throws IOException {
         // A C-based IED stops at NUL: "...$SBO\0" would be a Select, "LLN0\0$ST$Mod" a whole-LN
         // read. Every identifier must be [A-Za-z0-9_$].
         MmsRequestInspector in = inspector(object(false, null, null));
@@ -281,11 +281,9 @@ class MmsRequestInspectorTest {
                     "XCBR1$ST$Pos stVal",
                     "XCBR1$ST$Pos\u00e9"
                 }) {
-            Outcome o = run(in, MmsTestPdus.read(3, item));
-            assertDeniedError(o, 3);
+            assertDropped(run(in, MmsTestPdus.read(3, item)));
         }
-        Outcome domain = run(in, MmsTestPdus.read(3, MmsTestPdus.var("Relay\0IED", "LLN0$ST$Mod")));
-        assertDeniedError(domain, 3);
+        assertDropped(run(in, MmsTestPdus.read(3, MmsTestPdus.var("Relay\0IED", "LLN0$ST$Mod"))));
         assertThat(evaluated).isEmpty();
     }
 
@@ -298,7 +296,7 @@ class MmsRequestInspectorTest {
                             in,
                             MmsTestPdus.write(
                                     5, item, MmsTestPdus.control(MmsTestPdus.bool(true))));
-            assertDeniedError(o, 5);
+            assertDropped(o);
         }
         // SDO path: never mapped to the DO's rule, denied as "not a control attribute"
         MmsRequestInspector allowed = inspector(object(true, null, null));
@@ -329,22 +327,16 @@ class MmsRequestInspectorTest {
     }
 
     @Test
-    void booleanTrueEncodedAsFfIsAcceptedAndForwardedUnchangedOtherOctetsAreNot()
-            throws IOException {
-        // libiec61850 / DER encoders send TRUE as FF; iec61850bean re-encodes 01.
+    void booleanTrueEncodedAsFfIsAcceptedAndForwardedAsCanonical01() throws IOException {
+        // libiec61850 / DER encoders send TRUE as FF; the proxy forwards what it decoded: 01.
         MmsRequestInspector in = inspector(object(true, range(1, 1), null));
         byte[] canonical =
                 MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(MmsTestPdus.bool(true)));
-        byte[] ff = MmsTestPdus.withBooleanTrueAs(canonical, 0x83, 0xFF);
-        Outcome o = run(in, ff);
-        assertThat(o.upstream()).hasSize(1);
-        assertThat(o.upstream().get(0)).isSameAs(ff);
-        assertThat(evaluated.get(evaluated.size() - 1).value()).isEqualTo(1.0);
-        // any other non-zero octet is not a tolerated encoding of TRUE: undecodable, denied
-        for (int value : new int[] {0x80, 0x02}) {
-            Outcome other = run(in, MmsTestPdus.withBooleanTrueAs(canonical, 0x83, value));
-            assertThat(other.upstream()).as("TRUE as %02X", value).isEmpty();
-            assertThat(other.downstream()).as("TRUE as %02X", value).hasSize(1);
+        for (int value : new int[] {0xFF, 0x02}) {
+            Outcome o = run(in, MmsTestPdus.withBooleanTrueAs(canonical, 0x83, value));
+            assertThat(o.upstream()).as("TRUE as %02X", value).hasSize(1);
+            assertThat(o.upstream().get(0)).isEqualTo(canonical);
+            assertThat(evaluated.get(evaluated.size() - 1).value()).isEqualTo(1.0);
         }
         // FALSE (00) is not affected: out of the range [1, 1]
         assertThat(write(in, MmsTestPdus.bool(false)).forwarded()).isFalse();
@@ -548,7 +540,7 @@ class MmsRequestInspectorTest {
     // --- Undecodable ---
 
     @Test
-    void undecodableBytesAreNeverForwarded() throws IOException {
+    void undecodableBytesAreDroppedWithoutReply() throws IOException {
         MmsRequestInspector in = inspector(object(true, null, null));
         byte[] valid =
                 MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(MmsTestPdus.bool(true)));
@@ -570,16 +562,13 @@ class MmsRequestInspectorTest {
                 }) {
             Outcome o = run(in, pdu);
             assertThat(o.upstream()).isEmpty();
+            assertThat(o.downstream()).as("undecodable PDUs get no reply").isEmpty();
         }
-        // Where an invokeID is recoverable the client gets an answer; it must not hang.
-        assertDeniedError(run(in, unknownService), 7);
-        assertDeniedError(run(in, identifyWithJunk), 7);
-        assertThat(run(in, garbage).downstream()).isEmpty();
         assertThat(evaluated).isEmpty();
     }
 
     @Test
-    void lengthIndefiniteOrNonMinimalEncodingsAreRejected() throws IOException {
+    void nonMinimalLengthIsForwardedInMinimalForm() throws IOException {
         MmsRequestInspector in = inspector(object(true, null, null));
         byte[] valid =
                 MmsTestPdus.write(7, POS + "$Oper", MmsTestPdus.control(MmsTestPdus.bool(true)));
@@ -588,7 +577,7 @@ class MmsRequestInspectorTest {
         longForm[0] = valid[0];
         longForm[1] = (byte) 0x81;
         System.arraycopy(valid, 1, longForm, 2, valid.length - 1);
-        assertThat(run(in, longForm).upstream()).isEmpty();
+        assertThat(run(in, longForm).upstream()).containsExactly(valid);
     }
 
     @Test
@@ -638,6 +627,11 @@ class MmsRequestInspectorTest {
                         });
     }
 
+    private static void assertDropped(Outcome o) {
+        assertThat(o.upstream()).as("must not reach the IED").isEmpty();
+        assertThat(o.downstream()).as("no reply").isEmpty();
+    }
+
     private static void assertDeniedError(Outcome o, long invokeId) {
         assertThat(o.upstream()).isEmpty();
         MMSpdu response = o.response();
@@ -665,7 +659,7 @@ class MmsRequestInspectorTest {
         RequestPipeline pipeline =
                 new RequestPipeline(
                         new RuleEngine(config), List.of((req, result) -> evaluated.add(req)));
-        return (MmsRequestInspector) new MmsRequestInspector(pipeline).forSession("10.1.2.3");
+        return new MmsRequestInspector(pipeline);
     }
 
     private static Iec61850PointRuleConfig object(

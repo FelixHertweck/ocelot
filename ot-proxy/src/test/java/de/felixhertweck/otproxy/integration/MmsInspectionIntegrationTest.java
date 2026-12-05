@@ -108,7 +108,7 @@ class MmsInspectionIntegrationTest {
     }
 
     @Test
-    void allowedOperateReachesIedWithRealClientIp() throws Exception {
+    void allowedOperateReachesIed() throws Exception {
         start(rule(XCBR_POS, true));
         ClientAssociation association = associate(proxyPort);
         try {
@@ -123,7 +123,7 @@ class MmsInspectionIntegrationTest {
         }
         assertThat(iedWrites).containsExactly(XCBR_CTLVAL + "=true", XCBR_CTLVAL + "=false");
         assertThat(evaluated).hasSize(2);
-        assertThat(evaluated).allSatisfy(r -> assertThat(r.sourceIp()).isEqualTo("127.0.0.1"));
+        assertThat(evaluated).allSatisfy(r -> assertThat(r.sourceIp()).isEqualTo("mms"));
         assertThat(evaluated).allSatisfy(r -> assertThat(r.target()).isEqualTo(XCBR_POS));
     }
 

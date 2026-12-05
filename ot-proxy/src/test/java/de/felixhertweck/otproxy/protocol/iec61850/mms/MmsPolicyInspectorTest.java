@@ -188,7 +188,7 @@ class MmsPolicyInspectorTest {
         for (byte[] pdu : new byte[][] {MmsTestPdus.identify(3), MmsTestPdus.status(4)}) {
             Io io = down(in, pdu);
             assertThat(io.up).hasSize(1);
-            assertThat(io.up.get(0)).isSameAs(pdu);
+            assertThat(io.up.get(0)).isEqualTo(pdu);
             assertThat(io.down).isEmpty();
         }
     }
@@ -199,7 +199,9 @@ class MmsPolicyInspectorTest {
         byte[] wrongLength = {(byte) 0xA0, 0x05, 0x02, 0x01, 0x07, (byte) 0x82, 0x01, 0x00};
         byte[] negativeInvokeId = {(byte) 0xA0, 0x05, 0x02, 0x01, (byte) 0xF0, (byte) 0x82, 0x00};
         for (byte[] pdu : new byte[][] {wrongLength, negativeInvokeId}) {
-            assertThat(down(in, pdu).forwarded()).isFalse();
+            Io io = down(in, pdu);
+            assertThat(io.forwarded()).isFalse();
+            assertThat(io.down).isEmpty();
         }
     }
 
@@ -311,7 +313,7 @@ class MmsPolicyInspectorTest {
     }
 
     @Test
-    void invokeIdsOutsideUnsigned32AreRejectedNotForwarded() throws IOException {
+    void invokeIdsOutsideUnsigned32AreDroppedWithoutReply() throws IOException {
         MmsRequestInspector in = inspector(rules("DENY", null, object(XCBR, false, true)));
         // -1 ("02 01 FF", which the response side would have read as 255), -128 ("02 01 80"),
         // another negative, 2^32 (5 octets) and 2^40 (6 octets; formerly a leaked entry)
@@ -323,15 +325,7 @@ class MmsPolicyInspectorTest {
                     }) {
                 Io io = send(in, pdu);
                 assertThat(io.forwarded()).as("invokeID %d", id).isFalse();
-                MMSpdu reply = io.response();
-                assertThat(reply.getRejectPDU()).as("invokeID %d", id).isNotNull();
-                assertThat(reply.getRejectPDU().getOriginalInvokeID()).isNull();
-                assertThat(
-                                reply.getRejectPDU()
-                                        .getRejectReason()
-                                        .getConfirmedRequestPDU()
-                                        .intValue())
-                        .isEqualTo(3);
+                assertThat(io.down).as("invokeID %d", id).isEmpty();
             }
         }
         // nothing is outstanding: the whole Unsigned32 range is still usable
@@ -339,12 +333,12 @@ class MmsPolicyInspectorTest {
     }
 
     @Test
-    void identifyWithNonCanonicalInvokeIdIsRejected() throws IOException {
+    void identifyWithInvokeIdOutsideUnsigned32IsDropped() throws IOException {
         MmsRequestInspector in = inspector(rules("DENY", null));
-        byte[] padded = {(byte) 0xA0, 0x06, 0x02, 0x02, 0x00, 0x07, (byte) 0x82, 0x00};
-        Io io = send(in, padded);
+        byte[] tooLong = {(byte) 0xA0, 0x08, 0x02, 0x05, 0x01, 0, 0, 0, 0, (byte) 0x82, 0x00};
+        Io io = send(in, tooLong);
         assertThat(io.forwarded()).isFalse();
-        assertThat(io.response().getRejectPDU()).isNotNull();
+        assertThat(io.down).isEmpty();
         byte[] high = {(byte) 0xA0, 0x06, 0x02, 0x02, 0x00, (byte) 0xF0, (byte) 0x82, 0x00};
         assertThat(send(in, high).up).containsExactly(high);
     }
@@ -379,14 +373,14 @@ class MmsPolicyInspectorTest {
         for (byte[] pdu : requests) {
             Io io = send(in, pdu);
             assertThat(io.up).hasSize(1);
-            assertThat(io.up.get(0)).isSameAs(pdu);
+            assertThat(io.up.get(0)).isEqualTo(pdu);
             assertThat(io.down).isEmpty();
         }
         assertThat(evaluated).isEmpty();
     }
 
     @Test
-    void identifiersOutsideTheCharacterSetAreDeniedInForwardedServices() throws IOException {
+    void identifiersOutsideTheCharacterSetAreDroppedInForwardedServices() throws IOException {
         MmsRequestInspector in = inspector(rules("ALLOW", null));
         for (byte[] pdu :
                 new byte[][] {
@@ -396,7 +390,7 @@ class MmsPolicyInspectorTest {
                 }) {
             Io io = send(in, pdu);
             assertThat(io.forwarded()).isFalse();
-            assertThat(accessErrorCode(io)).isEqualTo(3);
+            assertThat(io.down).isEmpty();
         }
     }
 
@@ -405,7 +399,7 @@ class MmsPolicyInspectorTest {
         byte[] read = MmsTestPdus.readNamedList(50);
         Io allowed = send(inspector(rules("ALLOW", null)), read);
         assertThat(allowed.up).hasSize(1);
-        assertThat(allowed.up.get(0)).isSameAs(read);
+        assertThat(allowed.up.get(0)).isEqualTo(read);
 
         // members unknown: denied with a service error under the DENY default
         Io denied = send(inspector(rules("DENY", null, object(XCBR, false, true))), read);
@@ -530,13 +524,16 @@ class MmsPolicyInspectorTest {
                     "XCBR1", // whole LN (structural, contains SBO)
                     "XCBR1$CO$Pos", // structural CO
                     "XCBR1$CO$Pos$SBO", // control objects are never members
-                    "xcbr1$co$pos$sbo",
-                    "XCBR1$ST$Pos\0" // invalid identifier
+                    "xcbr1$co$pos$sbo"
                 }) {
             Io io = send(in, MmsTestPdus.defineNamedVariableList(61, name, member));
             assertThat(io.forwarded()).as(member).isFalse();
             assertThat(accessErrorCode(io)).as(member).isEqualTo(3);
         }
+        // an invalid identifier makes the request undecodable: dropped
+        Io invalid = send(in, MmsTestPdus.defineNamedVariableList(61, name, "XCBR1$ST$Pos\0"));
+        assertThat(invalid.forwarded()).isFalse();
+        assertThat(invalid.down).isEmpty();
         // one bad member denies the whole Define
         assertThat(
                         send(
@@ -588,8 +585,7 @@ class MmsPolicyInspectorTest {
         RequestPipeline pipeline =
                 new RequestPipeline(
                         new RuleEngine(config), List.of((req, result) -> evaluated.add(req)));
-        return (MmsRequestInspector)
-                new MmsRequestInspector(pipeline, rules).forSession("10.1.2.3");
+        return new MmsRequestInspector(pipeline, rules);
     }
 
     private static RulesConfig rules(
