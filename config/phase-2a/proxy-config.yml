@@ -6,23 +6,10 @@
 # (relay.icd) mirrors the same references:
 #   SIP1CB1/XCBR1.Pos                          — circuit breaker (ctlModel=status-only)
 #   SIP1CB1/CSWI1.Pos                          — switch controller (actual control path;
-#                                                ctlModel=4 sbo-enhanced on the device; clients
-#                                                see the real ctlModel through the proxy)
+#                                                ctlModel=4 sbo-enhanced on the device)
 #   SIP1VI3p1_OperationalValues/PPRE_MMXU1.*   — power/frequency (Hz, TotW)
 #   SIP1VI3p1_OperationalValues/RPRE_MMXU1.*   — currents/voltages (A, PPV)
 #   SIP1VI3p1_5051OC3phase1/ID_PTOC1.*         — overcurrent protection (Str, Op)
-#
-# The proxy is an MMS-level pass-through: each client association is paired with its own
-# association to the IED, and every request is inspected. Allowed requests (and the real
-# Select/SelectWithValue/Operate sequence, CommandTermination, LastApplError, reports) are
-# forwarded unchanged; denied ones are answered by the proxy with an MMS error and never reach the
-# IED. The read allow-list below names every data-carrying Logical Node, so no Logical Node is
-# hidden: the full 21-LD topology stays enumerable and readable, same as Phase 2b (see
-# ot-proxy/README.md "IEC 61850 limitations"). Not listed here, all default-deny:
-#   rules.iec61850_services.allow_reports / allow_dynamic_datasets / allow_files
-#   (reports, data set definition, file services) and readable_fcs (default: all FCs).
-# Optional OSI addressing towards the IED (tsel_*, psel_*, ssel_*, ap_title_*, ae_qualifier_*)
-# can be set under proxy.upstream; see ot-proxy/README.md.
 
 protocol: iec61850
 
@@ -30,18 +17,6 @@ proxy:
   listen:
     host: 0.0.0.0
     port: 102               # MMS port the proxy binds to
-    # Session limits (defaults shown): each client holds its own IED association.
-    max_sessions: 8            # concurrent sessions in total
-    max_sessions_per_ip: 4     # concurrent sessions per client IP
-    idle_timeout_seconds: 0    # 0 = off. A timeout closes sessions without traffic in either
-                               # direction, so only enable it if every client polls or has its
-                               # reports configured with an IntgPd below the timeout; otherwise
-                               # quiet change-triggered report subscriptions are cut.
-    # Handshake limits (defaults shown): connections that have not completed the COTP/ACSE
-    # association yet. Silent clients would otherwise hold connection slots forever.
-    handshake_timeout_seconds: 10  # close connections that do not associate in time
-    max_handshakes: 16             # concurrent connections in the handshake
-    max_handshakes_per_ip: 4       # ... per client IP
   upstream:
     # Address of the physical SIPROTEC 5 as reachable from the ot-proxy VM. MUST be set before
     # deploying Phase 2a — "protection-relay" is the Phase 2b simulator's Docker service name and
@@ -51,7 +26,7 @@ proxy:
 
 rules:
   default_action: DENY             # block everything not explicitly listed below
-  default_on_violation: REJECT     # REJECT = MMS error response (SILENT_DROP/DISCONNECT not applied for IEC)
+  default_on_violation: REJECT
 
   default_rate_limit:
     write:
@@ -69,10 +44,7 @@ rules:
       allow_write: false
 
     # --- Switch controller (CSWI) — actual control path on physical SIPROTEC ---
-    # ctlModel=4 (sbo-with-enhanced-security) on the physical device, passed through unchanged:
-    # clients see ctlModel 4 and issue SelectWithValue (write of SBOw) themselves; the IED holds
-    # the selection. SBOw/Oper are checked against allow_write, value_range and the write rate
-    # limit (Oper only); a read of SBO (normal-security Select) is checked against allow_write.
+    # ctlModel=4 (sbo-with-enhanced-security) on the physical device.
     #
     # Variant A (commented out): block all operates
     # - reference: "SIP1CB1/CSWI1.Pos"

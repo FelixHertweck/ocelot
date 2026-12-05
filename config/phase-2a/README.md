@@ -51,10 +51,34 @@ Edit `configs/phase-2a/proxy-config.yml` to define the safety policy:
 | `rules.default_action` | Fallback for unlisted objects (`ALLOW` or `DENY`) |
 | `rules.objects` | Per-object allow/deny rules keyed by object reference |
 
-The default `proxy-config.yml` blocks all circuit breaker operates (`allow_write: false` on
-`SIP1CB1/XCBR1.Pos`). To test that the proxy *allows* an operate, switch `allow_write` to
-`true` and optionally add a write rate limit. Inline comments in the file document all available
-options.
+The default `proxy-config.yml` keeps `SIP1CB1/XCBR1.Pos` status-only (`allow_write: false`) and
+allows operates on the control path `SIP1CB1/CSWI1.Pos` with a rate limit of one operate per 10 s
+(Variant B in the file); Variant A blocks all operates.
+
+How the proxy handles the control path: the physical device's `ctlModel` 4 is passed through
+unchanged, so clients issue SelectWithValue (write of `SBOw`) themselves and the IED holds the
+selection. `SBOw` and `Oper` are checked against `allow_write` and `value_range`, `Oper` also
+against the write rate limit; a read of `SBO` (normal-security Select) is checked against
+`allow_write`. Denied requests are answered by the proxy with an MMS error and never reach the IED;
+`on_violation` values other than `REJECT` (`SILENT_DROP`, `DISCONNECT`) are not applied for IEC
+61850.
+
+The read allow-list names every data-carrying Logical Node, so no Logical Node is hidden: the full
+21-LD topology stays enumerable and readable, same as Phase 2b (see `ot-proxy/README.md`, "IEC 61850
+limitations").
+
+Optional settings that are not set in the file and keep their defaults (all documented in
+`ot-proxy/README.md`):
+
+| Field | Default | Description |
+|---|---|---|
+| `proxy.listen.max_sessions` / `max_sessions_per_ip` | `8` / `4` | Concurrent client sessions; each holds its own IED association |
+| `proxy.listen.idle_timeout_seconds` | `0` (off) | Closes sessions without traffic in either direction; only enable it if every client polls or uses an IntgPd below the timeout |
+| `proxy.listen.handshake_timeout_seconds` | `10` | Closes connections that do not complete the association in time |
+| `proxy.listen.max_handshakes` / `max_handshakes_per_ip` | `16` / `4` | Concurrent connections still in the handshake |
+| `rules.iec61850_services.allow_reports` / `allow_dynamic_datasets` / `allow_files` | `false` | Report configuration, data set definition, file services |
+| `rules.iec61850_services.readable_fcs` | all FCs | Restricts readable functional constraints |
+| `proxy.upstream.tsel_*`, `psel_*`, `ssel_*`, `ap_title_*`, `ae_qualifier_*` | library defaults | OSI addressing towards the IED |
 
 ## 3. Configure the Task
 

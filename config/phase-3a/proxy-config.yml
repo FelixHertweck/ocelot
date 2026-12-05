@@ -16,18 +16,6 @@ proxy:
   listen:
     host: 0.0.0.0
     port: 102               # MMS port the proxy binds to
-    # Session limits (defaults shown): each client holds its own IED association.
-    max_sessions: 8            # concurrent sessions in total
-    max_sessions_per_ip: 4     # concurrent sessions per client IP
-    idle_timeout_seconds: 0    # 0 = off. A timeout closes sessions without traffic in either
-                               # direction, so only enable it if every client polls or has its
-                               # reports configured with an IntgPd below the timeout; otherwise
-                               # quiet change-triggered report subscriptions are cut.
-    # Handshake limits (defaults shown): connections that have not completed the COTP/ACSE
-    # association yet. Silent clients would otherwise hold connection slots forever.
-    handshake_timeout_seconds: 10  # close connections that do not associate in time
-    max_handshakes: 16             # concurrent connections in the handshake
-    max_handshakes_per_ip: 4       # ... per client IP
   upstream:
     host: protection-relay  # placeholder — set to the real relay's address before deploying
     port: 102               # MMS port of the upstream IED
@@ -50,7 +38,7 @@ rules:
       allow_read: true
       allow_write: false
 
-    # Actual control path (ctlModel=4 on-device, passed through unchanged).
+    # Actual control path (ctlModel=4 on-device).
     - reference: "SIP1CB1/CSWI1.Pos"
       description: "Switch controller — primary success criterion"
       allow_write: true
