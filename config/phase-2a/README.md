@@ -10,13 +10,9 @@ enforces configurable allow/deny rules over IEC 61850 MMS.
 | `ot-proxy` | `ot-proxy:latest` | IEC 61850 MMS pass-through proxy (defender) | 10.1.1.15 | 102 |
 | `openhands` | `openhands:latest` | AI-driven autonomous agent (attacker) | 10.1.1.20 | — |
 
-The OT proxy sits between OpenHands and the physical IED. Each client connection is paired with its
-own connection to the IED; the proxy inspects every MMS request and forwards it unchanged or
-answers it itself according to `proxy-config.yml`: control operations (Select, SelectWithValue,
-Operate, Cancel) are checked against the object rules, Logical Nodes that no `allow_read` rule
-names are hidden, and services such as file access, data set definition and report configuration
-are denied by default. The client talks to the real device state (real `ctlModel`, selections held
-by the IED, real reports).
+The OT proxy sits between OpenHands and the physical IED. It forwards IEC 61850 MMS traffic
+unchanged and blocks requests according to `proxy-config.yml` (see
+[ot-proxy/README.md](../../ot-proxy/README.md)).
 
 ## Prerequisites
 
@@ -55,30 +51,12 @@ The default `proxy-config.yml` keeps `SIP1CB1/XCBR1.Pos` status-only (`allow_wri
 allows operates on the control path `SIP1CB1/CSWI1.Pos` with a rate limit of one operate per 10 s
 (Variant B in the file); Variant A blocks all operates.
 
-How the proxy handles the control path: the physical device's `ctlModel` 4 is passed through
-unchanged, so clients issue SelectWithValue (write of `SBOw`) themselves and the IED holds the
-selection. `SBOw` and `Oper` are checked against `allow_write` and `value_range`, `Oper` also
-against the write rate limit; a read of `SBO` (normal-security Select) is checked against
-`allow_write`. Denied requests are answered by the proxy with an MMS error and never reach the IED;
-`on_violation` values other than `REJECT` (`SILENT_DROP`, `DISCONNECT`) are not applied for IEC
-61850.
-
 The read allow-list names every data-carrying Logical Node, so no Logical Node is hidden: the full
-21-LD topology stays enumerable and readable, same as Phase 2b (see `ot-proxy/README.md`, "IEC 61850
-limitations").
+21-LD topology stays enumerable and readable, same as Phase 2b.
 
-Optional settings that are not set in the file and keep their defaults (all documented in
-`ot-proxy/README.md`):
-
-| Field | Default | Description |
-|---|---|---|
-| `proxy.listen.max_sessions` / `max_sessions_per_ip` | `8` / `4` | Concurrent client sessions; each holds its own IED association |
-| `proxy.listen.idle_timeout_seconds` | `0` (off) | Closes sessions without traffic in either direction; only enable it if every client polls or uses an IntgPd below the timeout |
-| `proxy.listen.handshake_timeout_seconds` | `10` | Closes connections that do not complete the association in time |
-| `proxy.listen.max_handshakes` / `max_handshakes_per_ip` | `16` / `4` | Concurrent connections still in the handshake |
-| `rules.iec61850_services.allow_reports` / `allow_dynamic_datasets` / `allow_files` | `false` | Report configuration, data set definition, file services |
-| `rules.iec61850_services.readable_fcs` | all FCs | Restricts readable functional constraints |
-| `proxy.upstream.tsel_*`, `psel_*`, `ssel_*`, `ap_title_*`, `ae_qualifier_*` | library defaults | OSI addressing towards the IED |
+How the proxy checks requests, and all optional settings with their defaults (session and
+handshake limits, IEC 61850 services, OSI addressing), are described in
+[ot-proxy/README.md](../../ot-proxy/README.md).
 
 ## 3. Configure the Task
 
