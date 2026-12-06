@@ -3,8 +3,8 @@ on:
   push:
     branches: [ "main" ]
     paths:
-      - "inverter-simulator/**"
-      - "!inverter-simulator/**/*.md"
+      - "components/inverter-simulator/**"
+      - "!components/inverter-simulator/**/*.md"
       - ".github/workflows/*"
     tags:
       - "v*.*"
@@ -12,8 +12,8 @@ on:
   pull_request:
     branches: [ "main" ]
     paths:
-      - "inverter-simulator/**"
-      - "!inverter-simulator/**/*.md"
+      - "components/inverter-simulator/**"
+      - "!components/inverter-simulator/**/*.md"
       - ".github/workflows/*"
   workflow_dispatch:
 
@@ -29,9 +29,9 @@ jobs:
       security-events: write
       actions: read
     with:
-      working-directory: inverter-simulator
+      working-directory: components/inverter-simulator
       build-artifact-name: inverter-simulator
-      build-artifact-path: inverter-simulator/target
+      build-artifact-path: components/inverter-simulator/target
 
   backend-docker:
     needs: maven
@@ -43,8 +43,8 @@ jobs:
     secrets: inherit
     with:
       build-artifact-name: inverter-simulator
-      build-artifact-path: inverter-simulator/target
-      docker-file-path: inverter-simulator/Dockerfile
-      docker-build-context: inverter-simulator
+      build-artifact-path: components/inverter-simulator/target
+      docker-file-path: components/inverter-simulator/Dockerfile
+      docker-build-context: components/inverter-simulator
       container-image-title: inverter-simulator
       image-name: ${{ github.repository }}-inverter-simulator

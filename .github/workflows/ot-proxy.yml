@@ -3,8 +3,8 @@ on:
   push:
     branches: [ "main" ]
     paths:
-      - "ot-proxy/**"
-      - "!ot-proxy/**/*.md"
+      - "components/ot-proxy/**"
+      - "!components/ot-proxy/**/*.md"
       - ".github/workflows/*"
     tags:
       - "v*.*"
@@ -12,8 +12,8 @@ on:
   pull_request:
     branches: [ "main" ]
     paths:
-      - "ot-proxy/**"
-      - "!ot-proxy/**/*.md"
+      - "components/ot-proxy/**"
+      - "!components/ot-proxy/**/*.md"
       - ".github/workflows/*"
   workflow_dispatch:
 
@@ -29,9 +29,9 @@ jobs:
       security-events: write
       actions: read
     with:
-      working-directory: ot-proxy
+      working-directory: components/ot-proxy
       build-artifact-name: ot-proxy
-      build-artifact-path: ot-proxy/target
+      build-artifact-path: components/ot-proxy/target
 
   backend-docker:
     needs: maven
@@ -43,8 +43,8 @@ jobs:
     secrets: inherit
     with:
       build-artifact-name: ot-proxy
-      build-artifact-path: ot-proxy/target
-      docker-file-path: ot-proxy/Dockerfile
-      docker-build-context: ot-proxy
+      build-artifact-path: components/ot-proxy/target
+      docker-file-path: components/ot-proxy/Dockerfile
+      docker-build-context: components/ot-proxy
       container-image-title: ot-proxy
       image-name: ${{ github.repository }}-ot-proxy

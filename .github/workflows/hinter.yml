@@ -4,8 +4,8 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "hinter/**"
-      - "!hinter/**/*.md"
+      - "approaches/adaptive-hinting/hinter/**"
+      - "!approaches/adaptive-hinting/hinter/**/*.md"
       - ".github/workflows/hinter.yml"
     tags:
       - "v*.*"
@@ -13,8 +13,8 @@ on:
   pull_request:
     branches: ["main"]
     paths:
-      - "hinter/**"
-      - "!hinter/**/*.md"
+      - "approaches/adaptive-hinting/hinter/**"
+      - "!approaches/adaptive-hinting/hinter/**/*.md"
       - ".github/workflows/hinter.yml"
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
     uses: ./.github/workflows/docker.yml
     secrets: inherit
     with:
-      docker-file-path: hinter/Dockerfile
-      docker-build-context: hinter
+      docker-file-path: approaches/adaptive-hinting/hinter/Dockerfile
+      docker-build-context: approaches/adaptive-hinting/hinter
       container-image-title: OCELOT Hinter
       image-name: ${{ github.repository }}-hinter

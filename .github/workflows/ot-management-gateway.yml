@@ -4,8 +4,8 @@ on:
   push:
     branches: ["main"]
     paths:
-      - "ot-management-gateway/**"
-      - "!ot-management-gateway/**/*.md"
+      - "components/ot-management-gateway/**"
+      - "!components/ot-management-gateway/**/*.md"
       - ".github/workflows/ot-management-gateway.yml"
     tags:
       - "v*.*"
@@ -13,8 +13,8 @@ on:
   pull_request:
     branches: ["main"]
     paths:
-      - "ot-management-gateway/**"
-      - "!ot-management-gateway/**/*.md"
+      - "components/ot-management-gateway/**"
+      - "!components/ot-management-gateway/**/*.md"
       - ".github/workflows/ot-management-gateway.yml"
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
     uses: ./.github/workflows/docker.yml
     secrets: inherit
     with:
-      docker-file-path: ot-management-gateway/Dockerfile
-      docker-build-context: ot-management-gateway
+      docker-file-path: components/ot-management-gateway/Dockerfile
+      docker-build-context: components/ot-management-gateway
       container-image-title: ot-management-gateway
       image-name: ${{ github.repository }}-ot-management-gateway

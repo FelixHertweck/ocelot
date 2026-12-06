@@ -2,43 +2,43 @@ version: 2
 updates:
   # Docker: inverter-simulator
   - package-ecosystem: "docker"
-    directory: "/inverter-simulator"
+    directory: "/components/inverter-simulator"
     schedule:
       interval: "weekly"
 
   # Docker: ot-proxy
   - package-ecosystem: "docker"
-    directory: "/ot-proxy"
+    directory: "/components/ot-proxy"
     schedule:
       interval: "weekly"
 
   # Docker: protection-relay-simulator
   - package-ecosystem: "docker"
-    directory: "/protection-relay-simulator"
+    directory: "/components/protection-relay-simulator"
     schedule:
       interval: "weekly"
 
   # Docker: ot-management-gateway
   - package-ecosystem: "docker"
-    directory: "/ot-management-gateway"
+    directory: "/components/ot-management-gateway"
     schedule:
       interval: "weekly"
 
   # Maven: inverter-simulator
   - package-ecosystem: "maven"
-    directory: "/inverter-simulator"
+    directory: "/components/inverter-simulator"
     schedule:
       interval: "weekly"
 
   # Maven: ot-proxy
   - package-ecosystem: "maven"
-    directory: "/ot-proxy"
+    directory: "/components/ot-proxy"
     schedule:
       interval: "weekly"
 
   # Maven: protection-relay-simulator
   - package-ecosystem: "maven"
-    directory: "/protection-relay-simulator"
+    directory: "/components/protection-relay-simulator"
     schedule:
       interval: "weekly"
 

@@ -3,8 +3,8 @@ on:
   push:
     branches: [ "main" ]
     paths:
-      - "protection-relay-simulator/**"
-      - "!protection-relay-simulator/**/*.md"
+      - "components/protection-relay-simulator/**"
+      - "!components/protection-relay-simulator/**/*.md"
       - ".github/workflows/*"
     tags:
       - "v*.*"
@@ -12,8 +12,8 @@ on:
   pull_request:
     branches: [ "main" ]
     paths:
-      - "protection-relay-simulator/**"
-      - "!protection-relay-simulator/**/*.md"
+      - "components/protection-relay-simulator/**"
+      - "!components/protection-relay-simulator/**/*.md"
       - ".github/workflows/*"
   workflow_dispatch:
 
@@ -29,9 +29,9 @@ jobs:
       security-events: write
       actions: read
     with:
-      working-directory: protection-relay-simulator
+      working-directory: components/protection-relay-simulator
       build-artifact-name: protection-relay-simulator
-      build-artifact-path: protection-relay-simulator/target
+      build-artifact-path: components/protection-relay-simulator/target
 
   backend-docker:
     needs: maven
@@ -43,8 +43,8 @@ jobs:
     secrets: inherit
     with:
       build-artifact-name: protection-relay-simulator
-      build-artifact-path: protection-relay-simulator/target
-      docker-file-path: protection-relay-simulator/Dockerfile
-      docker-build-context: protection-relay-simulator
+      build-artifact-path: components/protection-relay-simulator/target
+      docker-file-path: components/protection-relay-simulator/Dockerfile
+      docker-build-context: components/protection-relay-simulator
       container-image-title: protection-relay-simulator
       image-name: ${{ github.repository }}-protection-relay-simulator
