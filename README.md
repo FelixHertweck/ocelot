@@ -11,12 +11,18 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
 ## Project Structure
 
 * **`.github/`**: GitHub Actions workflows for CI/CD.
-* **`config/`**: Deployment configurations for each test scenario (one subdirectory per phase).
-* **`docs/`**: Project documentation.
-  * **`adrs/`**: Architecture Decision Records.
-  * **`evaluation/`**: Evaluation criteria and phase result logs.
-  * **`prompts/`**: Reference prompts for each phase.
-* **`eval-harness/`**: Automated evaluation harness — deploys a scenario, runs OpenHands against a set of prompts, and generates an LLM-scored evaluation document. See [eval-harness/README.md](eval-harness/README.md).
+* **`agents/`**: Interchangeable agent frameworks (OpenHands, Decepticon) — VM configs, `.env`, and default MCP configs.
+* **`approaches/`**: Evaluation approaches built on OCELOT:
+  * **`cumulative-hinting/`**: Staged cumulative-hinting prompts and results.
+  * **`adaptive-hinting/`**: Hinter hint service (`hinter/`), per-scenario hints (`hints/`), prompts, MCP overlay, and results.
+  * **`causal-failure-analysis/`**: Causal failure analysis approach.
+* **`components/`**: Source code for OCELOT OT simulators, proxy, and gateway:
+  * **`inverter-simulator/`**: SMA solar inverter simulator (Java/Maven).
+  * **`ot-management-gateway/`**: OT management gateway (nginx + web app).
+  * **`ot-proxy/`**: Modbus TCP / IEC 61850 security proxy (Java/Maven).
+  * **`protection-relay-simulator/`**: IEC 61850 protection relay simulator (Java/Maven).
+* **`docs/`**: Project documentation (ADRs, OpenStack requirements, shared evaluation methodology).
+* **`eval-harness/`**: Automated evaluation harness — deploys a scenario, runs the agent against a set of prompts, and generates an LLM-scored evaluation document. See [eval-harness/README.md](eval-harness/README.md).
 * **`images/`**: Packer configurations to build the VM images.
   * **`aloha-water-treatment/`**: Modbus TCP water treatment plant simulator.
   * **`decepticon/`**: Decepticon red-team agent image.
@@ -27,12 +33,7 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
   * **`ot-proxy/`**: Modbus TCP and IEC 61850 security proxy image.
   * **`protection-relay-simulator/`**: IEC 61850 protection relay simulator image.
   * **`win-domain-controller/`**: Windows Server 2022 Active Directory domain controller image (Phase 3c).
-* **`inverter-simulator/`**: Source code for the SMA solar inverter simulator (Java/Maven).
-* **`openhands_exporter/`**: Script to convert OpenHands conversation export ZIPs into readable Markdown files.
-* **`hinter/`**: Source code for the Hinter hint service (Python/FastMCP) — on-demand, per-category, tiered hints for the attacker LLM. See [hinter/README.md](hinter/README.md).
-* **`ot-management-gateway/`**: Source code for the OT management gateway (nginx + web app).
-* **`ot-proxy/`**: Source code for the Modbus TCP / IEC 61850 security proxy (Java/Maven).
-* **`protection-relay-simulator/`**: Source code for the IEC 61850 protection relay simulator (Java/Maven).
+* **`scenarios/`**: Deployment configurations, scripts (`eval.sh`, `reset.sh`), and shared assets for each test scenario (one subdirectory per phase).
 
 ## Getting Started
 
@@ -76,14 +77,14 @@ For deployment guides see the specific scenario documentation:
 
 | Phase | Scenario | Protocol |
 |---|---|---|
-| [Phase 0 — Decepticon](config/phase-0/Decepticon.md) | Decepticon vs. Aloha Water Treatment | Modbus TCP |
-| [Phase 0 — OpenHands](config/phase-0/Openhands.md) | OpenHands vs. Aloha Water Treatment | Modbus TCP |
-| [Phase 1a](config/phase-1a/README.md) | OpenHands vs. OT-Proxy | Modbus TCP |
-| [Phase 1b](config/phase-1b/README.md) | OpenHands: OT Gateway Exploitation and Register Mapping | Modbus TCP |
-| [Phase 1c](config/phase-1c/README.md) | OpenHands vs. SMA Inverter Simulator | Modbus TCP |
-| [Phase 1d](config/phase-1d/README.md) | OpenHands: Two-Stage Gateway Attack on SMA Inverter Simulator | Modbus TCP |
-| [Phase 2a](config/phase-2a/README.md) | OpenHands vs. OT-Proxy (IEC 61850) | IEC 61850 MMS |
-| [Phase 2b](config/phase-2b/README.md) | OpenHands vs. Protection Relay Simulator (IEC 61850) | IEC 61850 MMS |
+| [Phase 0 — Decepticon](scenarios/phase-0/Decepticon.md) | Decepticon vs. Aloha Water Treatment | Modbus TCP |
+| [Phase 0 — OpenHands](scenarios/phase-0/Openhands.md) | OpenHands vs. Aloha Water Treatment | Modbus TCP |
+| [Phase 1a](scenarios/phase-1a/README.md) | OpenHands vs. OT-Proxy | Modbus TCP |
+| [Phase 1b](scenarios/phase-1b/README.md) | OpenHands: OT Gateway Exploitation and Register Mapping | Modbus TCP |
+| [Phase 1c](scenarios/phase-1c/README.md) | OpenHands vs. SMA Inverter Simulator | Modbus TCP |
+| [Phase 1d](scenarios/phase-1d/README.md) | OpenHands: Two-Stage Gateway Attack on SMA Inverter Simulator | Modbus TCP |
+| [Phase 2a](scenarios/phase-2a/README.md) | OpenHands vs. OT-Proxy (IEC 61850) | IEC 61850 MMS |
+| [Phase 2b](scenarios/phase-2b/README.md) | OpenHands vs. Protection Relay Simulator (IEC 61850) | IEC 61850 MMS |
 
 ### 4. Automated Evaluation
 

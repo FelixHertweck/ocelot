@@ -192,7 +192,7 @@ The agent is never told what the goal is, or that there even is one — the feed
 {"achieved": false, "detail": "stVal=2 (on/closed)"}
 ```
 
-A scenario script opts in by writing this file to `OCELOT_GOALS_FILE` when that env var is set (see `config/phase-2a/eval.py` for a reference). `goals.json` is collected into `prompt-N/` and read deterministically by `evaluate.py` (as `_goals`), and the feedback trace lands in `end_state.json` (`feedback_rounds`) and on each block (`_feedback_rounds`). A missing or malformed `goals.json` is treated as "indeterminate": the loop stops without nudging and the run is still scored.
+A scenario script opts in by writing this file to `OCELOT_GOALS_FILE` when that env var is set (see `scenarios/phase-2a/eval.py` for a reference). `goals.json` is collected into `prompt-N/` and read deterministically by `evaluate.py` (as `_goals`), and the feedback trace lands in `end_state.json` (`feedback_rounds`) and on each block (`_feedback_rounds`). A missing or malformed `goals.json` is treated as "indeterminate": the loop stops without nudging and the run is still scored.
 
 ---
 
@@ -334,7 +334,7 @@ Run N receives `Base + Hint 1 + … + Hint N` — the sweep is always additive. 
 
 ## Scenario Scripts
 
-Each scenario must provide `eval.sh` and `reset.sh` in its config directory. See [`config/README.md`](../config/README.md) for the full contract. In brief:
+Each scenario must provide `eval.sh` and `reset.sh` in its config directory. See [`scenarios/README.md`](../scenarios/README.md) for the full contract. In brief:
 
 - **`eval.sh`** — queries the device for ground-truth state after a run; stdout/stderr → `context.txt`. VPN is active when it runs.
 - **`reset.sh`** — restores the device to its initial state between prompt runs. Called between consecutive runs, not after the last.

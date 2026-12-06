@@ -18,4 +18,4 @@ eval-harness/docker/.env
 eval-harness/src/.port-locks/
 
 # Hinter local dev credentials
-hinter/.env
+approaches/adaptive-hinting/hinter/.env
