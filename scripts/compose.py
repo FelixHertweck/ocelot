@@ -1,255 +1,88 @@
 #!/usr/bin/env python3
-"""Compose a deployable CAVE configuration from Scenario + Agent + Approach.
+"""Compose a deployable CAVE config from Scenario + Agent + Approach.
 
-Combines three orthogonal building blocks:
-  1. scenarios/<scenario>/cave.json5   — target environment + { $slot: "attacker", ... }
-  2. agents/<agent>/cave.json5         — attacker VM template + default config files
-  3. approaches/<approach>/cave.json5  — optional overlay (extra VMs + agent config overrides)
+Reads standard JSON (`cave.json`) from:
+  1. scenarios/<scenario>/cave.json   — target environment + { "$slot": "attacker", ... }
+  2. agents/<agent>/cave.json         — attacker VM template + default config files
+  3. approaches/<approach>/cave.json  — optional overlay (extra VMs + agent config overrides)
 
-Produces a self-contained CAVE config directory ready for cave-infrastructure-docker/configs/.
-Zero external dependencies (Python 3 stdlib only).
+Writes a self-contained CAVE directory (including `<name>.json5` for CAVE and `composition.json`).
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
 import json
-import re
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CAVE_CONFIGS_ROOT = "/cave/backend/configs"
-
-# Text file extensions eligible for {{PLACEHOLDER}} rendering
-TEXT_EXTENSIONS = {".env", ".json", ".json5", ".yml", ".yaml", ".txt", ".conf", ".sh"}
+TEXT_EXTS = {".env", ".json", ".json5", ".yml", ".yaml", ".txt", ".conf", ".sh"}
 
 
-# ---------------------------------------------------------------------------
-# Minimal JSON5 parser (stdlib only)
-# Supports: // comments, /* */ comments, unquoted identifier keys,
-# single-quoted strings, and trailing commas.
-# ---------------------------------------------------------------------------
-
-_TOKEN_RE = re.compile(
-    r"""
-    (?P<dq>"(?:\\.|[^"\\])*")           | # double-quoted string
-    (?P<sq>'(?:\\.|[^'\\])*')           | # single-quoted string
-    (?P<line_comment>//[^\n]*)          | # // comment
-    (?P<block_comment>/\*[\s\S]*?\*/)   | # /* */ comment
-    (?P<ws>\s+)                         | # whitespace
-    (?P<punct>[{}\[\]:,])               | # structural punctuation
-    (?P<bare>[^\s{}\[\]:,"'/]+)           # numbers, booleans, null, unquoted keys
-    """,
-    re.VERBOSE,
-)
-
-
-def parse_json5(text: str, source_name: str = "<string>") -> Any:
-    """Parse a JSON5 document into Python objects."""
-    tokens: list[tuple[str, str]] = []
-    pos = 0
-    length = len(text)
-
-    while pos < length:
-        m = _TOKEN_RE.match(text, pos)
-        if not m:
-            snippet = text[pos : pos + 30].replace("\n", "\\n")
-            raise ValueError(f"{source_name}: unexpected token near {snippet!r}")
-        pos = m.end()
-        kind = m.lastgroup
-        val = m.group()
-        if kind in ("ws", "line_comment", "block_comment"):
-            continue
-        tokens.append((kind, val))  # type: ignore[arg-type]
-
-    # Rebuild valid JSON:
-    # - convert single-quoted strings to double-quoted
-    # - quote bare object keys (bare token followed by ':')
-    # - drop trailing commas before '}' or ']'
-    out: list[str] = []
-    n = len(tokens)
-    for i, (kind, val) in enumerate(tokens):
-        if kind == "punct" and val == ",":
-            if i + 1 < n and tokens[i + 1] in (("punct", "}"), ("punct", "]")):
-                continue
-            out.append(val)
-        elif kind == "sq":
-            inner = val[1:-1].replace('\\"', '"').replace('"', '\\"').replace("\\'", "'")
-            out.append(f'"{inner}"')
-        elif kind == "bare":
-            next_is_colon = i + 1 < n and tokens[i + 1] == ("punct", ":")
-            if next_is_colon:
-                out.append(json.dumps(val))
-            else:
-                out.append(val)
-        else:
-            out.append(val)
-
-    try:
-        return json.loads("".join(out))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"{source_name}: invalid JSON5: {exc}") from exc
-
-
-def load_json5(path: Path) -> Any:
-    return parse_json5(path.read_text(encoding="utf-8"), source_name=str(path))
-
-
-# ---------------------------------------------------------------------------
-# Template rendering
-# ---------------------------------------------------------------------------
-
-def render_value(obj: Any, variables: dict[str, Any]) -> Any:
-    """Recursively substitute {{VAR}} placeholders in strings/dicts/lists.
-
-    If a string equals '{{VAR}}' exactly and the variable value is not a str
-    (e.g. an int like MGMT_NETWORK), the typed value is returned directly.
-    """
+def render(obj: Any, vars_: dict[str, Any]) -> Any:
+    """Recursively substitute {{VAR}} placeholders (preserving non-str types on exact match)."""
     if isinstance(obj, str):
-        for key, val in variables.items():
-            placeholder = "{{" + key + "}}"
-            if obj == placeholder:
-                return val
-        rendered = obj
-        for key, val in variables.items():
-            rendered = rendered.replace("{{" + key + "}}", str(val))
-        return rendered
+        for k, v in vars_.items():
+            if obj == f"{{{{{k}}}}}":
+                return v
+        for k, v in vars_.items():
+            obj = obj.replace(f"{{{{{k}}}}}", str(v))
+        return obj
     if isinstance(obj, list):
-        return [render_value(item, variables) for item in obj]
+        return [render(x, vars_) for x in obj]
     if isinstance(obj, dict):
-        return {k: render_value(v, variables) for k, v in obj.items()}
+        return {k: render(v, vars_) for k, v in obj.items()}
     return obj
 
 
-def render_text(text: str, variables: dict[str, Any]) -> str:
-    rendered = text
-    for key, val in variables.items():
-        rendered = rendered.replace("{{" + key + "}}", str(val))
-    return rendered
-
-
-def merge_env_file(base_text: str, override_text: str, variables: dict[str, Any]) -> str:
-    """Overlay KEY=VALUE pairs from override_text onto rendered base_text.
-
-    Preserves comments/order from base_text, applies overrides (except HOST_IP
-    which is always kept aligned with AGENT_MGMT_IP unless explicitly overridden
-    only when base didn't set it).
-    """
-    rendered_base = render_text(base_text, variables)
-    overrides: dict[str, str] = {}
-    for line in override_text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        k, v = stripped.split("=", 1)
-        overrides[k.strip()] = v.strip()
-
-    # Keep scenario-derived HOST_IP authoritative unless override didn't set it
-    if "AGENT_MGMT_IP" in variables and "HOST_IP" not in overrides:
-        overrides["HOST_IP"] = str(variables["AGENT_MGMT_IP"])
-
-    seen: set[str] = set()
-    out_lines: list[str] = []
-    for line in rendered_base.splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#") and "=" in stripped:
-            k = stripped.split("=", 1)[0].strip()
-            if k in overrides:
-                out_lines.append(f"{k}={overrides[k]}")
-                seen.add(k)
-                continue
-        out_lines.append(line)
-
-    for k, v in overrides.items():
-        if k not in seen:
-            out_lines.append(f"{k}={v}")
-
-    return "\n".join(out_lines) + "\n"
-
-
-# ---------------------------------------------------------------------------
-# Composition & validation
-# ---------------------------------------------------------------------------
-
-def _resolve_source(source: str, base_dir: Path) -> Path:
-    """Resolve a configFiles source path relative to base_dir."""
-    p = Path(source)
-    if p.is_absolute():
-        return p
-    return (base_dir / p).resolve()
-
-
-def _stage_path(
-    src_path: Path,
-    dest_root: Path,
-    staged_rel: Path,
-    variables: dict[str, Any],
-    agent_env_override: Path | None = None,
+def stage_file(
+    src: Path,
+    dest: Path,
+    vars_: dict[str, Any],
+    env_override: Path | None = None,
 ) -> None:
-    """Copy (and render if text) a file or directory into dest_root/staged_rel."""
-    if not src_path.exists():
-        raise FileNotFoundError(f"Referenced configFile does not exist: {src_path}")
-
-    target = dest_root / staged_rel
-    if src_path.is_dir():
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(src_path, target)
+    if not src.exists():
+        raise FileNotFoundError(f"Missing configFile: {src}")
+    if src.is_dir():
+        shutil.copytree(src, dest, dirs_exist_ok=True)
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if src.suffix not in TEXT_EXTS:
+        shutil.copy2(src, dest)
         return
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if agent_env_override is not None and src_path.suffix == ".env":
-        merged = merge_env_file(
-            src_path.read_text(encoding="utf-8"),
-            agent_env_override.read_text(encoding="utf-8"),
-            variables,
-        )
-        target.write_text(merged, encoding="utf-8")
-    elif src_path.suffix in TEXT_EXTENSIONS:
-        content = render_text(src_path.read_text(encoding="utf-8"), variables)
-        target.write_text(content, encoding="utf-8")
-    else:
-        shutil.copy2(src_path, target)
+    text = render(src.read_text(encoding="utf-8"), vars_)
+    if env_override is not None and src.suffix == ".env":
+        # Append user credentials while keeping scenario-derived HOST_IP at the end
+        override = env_override.read_text(encoding="utf-8").strip()
+        text = f"{text.rstrip()}\n\n# Local overrides ({env_override.name})\n{override}\n"
+        if "HOST_IP=" not in override and "AGENT_MGMT_IP" in vars_:
+            text += f"HOST_IP={vars_['AGENT_MGMT_IP']}\n"
+    dest.write_text(text, encoding="utf-8")
 
 
-def validate_composed_config(config: dict[str, Any]) -> None:
-    """Validate that composed CAVE config has no IP collisions or duplicate names."""
-    for lab in config.get("labs", []):
-        lab_name = lab.get("name", "<unnamed>")
-        defined_nets = {vn["id"] for vn in lab.get("virtualNetworks", [])}
-        seen_names: set[str] = set()
-        seen_ips: dict[tuple[int, int], str] = {}
-
+def validate(cfg: dict[str, Any]) -> None:
+    for lab in cfg.get("labs", []):
+        nets = {vn["id"] for vn in lab.get("virtualNetworks", [])}
+        names: set[str] = set()
+        ips: dict[tuple[int, int], str] = {}
         for inst in lab.get("instances", []):
-            if "$slot" in inst:
-                raise ValueError(f"Lab {lab_name!r} still has unresolved slot: {inst}")
             name = inst.get("name")
-            if not name:
-                raise ValueError(f"Lab {lab_name!r} has an instance without a name: {inst}")
-            if name in seen_names:
-                raise ValueError(f"Lab {lab_name!r} has duplicate instance name: {name!r}")
-            seen_names.add(name)
-
-            last_octet = inst.get("lastOctet")
-            for net_id in inst.get("networks", []):
-                if defined_nets and net_id not in defined_nets:
-                    raise ValueError(
-                        f"Lab {lab_name!r}: instance {name!r} references undefined network {net_id} "
-                        f"(defined: {sorted(defined_nets)})"
-                    )
-                if last_octet is not None:
-                    key = (net_id, last_octet)
-                    if key in seen_ips:
-                        raise ValueError(
-                            f"Lab {lab_name!r}: IP collision on network {net_id} lastOctet {last_octet} "
-                            f"between {seen_ips[key]!r} and {name!r}"
-                        )
-                    seen_ips[key] = name
+            if not name or name in names:
+                raise ValueError(f"Missing or duplicate instance name: {name!r}")
+            names.add(name)
+            octet = inst.get("lastOctet")
+            for net in inst.get("networks", []):
+                if nets and net not in nets:
+                    raise ValueError(f"Instance {name!r} uses undefined network {net}")
+                if octet is not None and (net, octet) in ips:
+                    raise ValueError(f"IP collision on net {net} .{octet}: {ips[(net, octet)]} vs {name}")
+                if octet is not None:
+                    ips[(net, octet)] = name
 
 
 def compose(
@@ -261,254 +94,122 @@ def compose(
     cave_configs_root: str = DEFAULT_CAVE_CONFIGS_ROOT,
     agent_env: Path | None = None,
 ) -> Path:
-    """Compose Scenario + Agent + Approach into out_dir.
-
-    Returns the path to the generated .json5 file inside out_dir.
-    """
     scenario_dir = repo_root / "scenarios" / scenario
     agent_dir = repo_root / "agents" / agent
     approach_dir = repo_root / "approaches" / approach
 
-    scenario_cfg_path = scenario_dir / "cave.json5"
-    agent_cfg_path = agent_dir / "cave.json5"
-    approach_cfg_path = approach_dir / "cave.json5"
+    cfg = json.loads((scenario_dir / "cave.json").read_text(encoding="utf-8"))
+    agent_tpl = json.loads((agent_dir / "cave.json").read_text(encoding="utf-8"))
+    approach_file = approach_dir / "cave.json"
+    overlay = json.loads(approach_file.read_text(encoding="utf-8")) if approach_file.is_file() else {}
 
-    if not scenario_cfg_path.is_file():
-        raise FileNotFoundError(f"Scenario config not found: {scenario_cfg_path}")
-    if not agent_cfg_path.is_file():
-        raise FileNotFoundError(f"Agent config not found: {agent_cfg_path}")
-    if not approach_dir.is_dir():
-        raise FileNotFoundError(f"Approach directory not found: {approach_dir}")
-    if agent_env is not None and not agent_env.is_file():
-        raise FileNotFoundError(f"Agent env override file not found: {agent_env}")
+    instances = cfg["labs"][0]["instances"]
+    slots = [i for i, inst in enumerate(instances) if inst.get("$slot") == "attacker"]
+    if len(slots) != 1:
+        raise ValueError(f"Expected exactly 1 attacker slot in {scenario_dir / 'cave.json'}")
+    slot_idx = slots[0]
+    slot = instances[slot_idx]
 
-    scenario_cfg = load_json5(scenario_cfg_path)
-    agent_template = load_json5(agent_cfg_path)
-    approach_overlay = load_json5(approach_cfg_path) if approach_cfg_path.is_file() else {}
-
-    labs = scenario_cfg.get("labs", [])
-    if len(labs) != 1:
-        raise ValueError(f"Expected exactly 1 lab in {scenario_cfg_path}, found {len(labs)}")
-    lab = labs[0]
-
-    # Locate the attacker slot
-    slot_indices = [
-        idx for idx, inst in enumerate(lab.get("instances", []))
-        if inst.get("$slot") == "attacker"
-    ]
-    if len(slot_indices) != 1:
-        raise ValueError(
-            f"Expected exactly 1 {{ $slot: 'attacker' }} in {scenario_cfg_path}, found {len(slot_indices)}"
-        )
-    slot_idx = slot_indices[0]
-    slot = lab["instances"][slot_idx]
-
-    attacker_networks = slot["networks"]
-    attacker_last_octet = slot["lastOctet"]
-    mgmt_network = slot.get("mgmtNetwork", attacker_networks[0])
-    first_octet = scenario_cfg.get("firstOctet", 10)
-
-    # Derive IPs (CAVE assigns <firstOctet>.1.<net_id>.<lastOctet> for times=1)
-    agent_mgmt_ip = f"{first_octet}.1.{mgmt_network}.{attacker_last_octet}"
-    variables: dict[str, Any] = {
+    mgmt_net = slot.get("mgmtNetwork", slot["networks"][0])
+    first_octet = cfg.get("firstOctet", 10)
+    agent_mgmt_ip = f"{first_octet}.1.{mgmt_net}.{slot['lastOctet']}"
+    vars_: dict[str, Any] = {
         "SCENARIO": scenario,
         "AGENT": agent,
         "APPROACH": approach,
-        "MGMT_NETWORK": mgmt_network,
+        "MGMT_NETWORK": mgmt_net,
         "AGENT_MGMT_IP": agent_mgmt_ip,
     }
-
-    # Pre-compute HINTER_IP if approach defines a hinter instance
-    for extra in approach_overlay.get("instances", []):
+    for extra in overlay.get("instances", []):
         if extra.get("name") == "hinter" and "lastOctet" in extra:
-            variables["HINTER_IP"] = f"{first_octet}.1.{mgmt_network}.{extra['lastOctet']}"
+            vars_["HINTER_IP"] = f"{first_octet}.1.{mgmt_net}.{extra['lastOctet']}"
 
-    # Prepare output directory
     out_dir = out_dir.resolve()
-    config_name = out_dir.name
-    cave_prefix = f"{cave_configs_root.rstrip('/')}/{config_name}"
-
+    cave_prefix = f"{cave_configs_root.rstrip('/')}/{out_dir.name}"
     if out_dir.exists():
         shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(scenario_dir, out_dir, ignore=shutil.ignore_patterns("cave.json"))
 
-    # Copy scenario working files (eval.sh, reset.sh, scripts, etc.) excluding cave.json5
-    for item in scenario_dir.iterdir():
-        if item.name == "cave.json5":
-            continue
-        dest = out_dir / item.name
-        if item.is_dir():
-            shutil.copytree(item, dest)
-        else:
-            shutil.copy2(item, dest)
-
-    # Rewrite configFiles on existing scenario instances
-    for inst in lab["instances"]:
+    # Rewrite scenario-local configFiles
+    for inst in instances:
         if inst is slot:
             continue
         for cf in inst.get("configFiles", []):
-            src_str = cf["source"]
-            src_path = _resolve_source(src_str, scenario_dir)
-            rel_name = Path(src_str).name
-            trailing_slash = "/" if src_str.endswith("/") else ""
-            if not (out_dir / rel_name).exists():
-                _stage_path(src_path, out_dir, Path(rel_name), variables)
-            cf["source"] = f"{cave_prefix}/{rel_name}{trailing_slash}"
+            name = Path(cf["source"]).name
+            slash = "/" if cf["source"].endswith("/") else ""
+            cf["source"] = f"{cave_prefix}/{name}{slash}"
 
-    # Build attacker instance from agent template + slot placement
-    agent_inst = render_value(copy.deepcopy(agent_template), variables)
-    agent_inst["networks"] = list(attacker_networks)
-    agent_inst["lastOctet"] = attacker_last_octet
+    # Build attacker instance + apply approach config overrides
+    agent_inst = render(agent_tpl, vars_)
+    agent_inst["networks"] = list(slot["networks"])
+    agent_inst["lastOctet"] = slot["lastOctet"]
 
-    # Apply approach agentConfigOverrides (matched by destination)
-    overrides = approach_overlay.get("agentConfigOverrides", {}).get(agent, [])
-    override_by_dest: dict[str, dict[str, Any]] = {}
-    for ov in overrides:
-        rendered_ov = render_value(copy.deepcopy(ov), variables)
-        override_by_dest[rendered_ov["destination"]] = rendered_ov
-
-    final_agent_cfs: list[dict[str, Any]] = []
-    applied_dests: set[str] = set()
+    overrides = {
+        ov["destination"]: ov
+        for ov in render(overlay.get("agentConfigOverrides", {}).get(agent, []), vars_)
+    }
+    new_cfs = []
     for cf in agent_inst.get("configFiles", []):
-        dest_path = cf["destination"]
-        if dest_path in override_by_dest:
-            ov_cf = override_by_dest[dest_path]
-            src_str = ov_cf["source"]
-            src_path = _resolve_source(src_str, approach_dir)
-            trailing_slash = "/" if src_str.endswith("/") else ""
-            staged_rel = Path("approach") / Path(src_str).name
-            _stage_path(src_path, out_dir, staged_rel, variables)
-            final_agent_cfs.append(
-                {
-                    "source": f"{cave_prefix}/{staged_rel.as_posix()}{trailing_slash}",
-                    "destination": dest_path,
-                }
-            )
-            applied_dests.add(dest_path)
+        dest = cf["destination"]
+        if dest in overrides:
+            src_str = overrides.pop(dest)["source"]
+            rel = Path("approach") / Path(src_str).name
+            stage_file(approach_dir / src_str, out_dir / rel, vars_)
         else:
             src_str = cf["source"]
-            src_path = _resolve_source(src_str, agent_dir)
-            trailing_slash = "/" if src_str.endswith("/") else ""
-            staged_rel = Path("agent") / Path(src_str).name
-            _stage_path(
-                src_path,
-                out_dir,
-                staged_rel,
-                variables,
-                agent_env_override=agent_env if src_path.suffix == ".env" else None,
-            )
-            final_agent_cfs.append(
-                {
-                    "source": f"{cave_prefix}/{staged_rel.as_posix()}{trailing_slash}",
-                    "destination": dest_path,
-                }
-            )
+            rel = Path("agent") / Path(src_str).name
+            stage_file(agent_dir / src_str, out_dir / rel, vars_, env_override=agent_env)
+        slash = "/" if src_str.endswith("/") else ""
+        new_cfs.append({"source": f"{cave_prefix}/{rel.as_posix()}{slash}", "destination": dest})
+    for dest, ov in overrides.items():
+        rel = Path("approach") / Path(ov["source"]).name
+        stage_file(approach_dir / ov["source"], out_dir / rel, vars_)
+        new_cfs.append({"source": f"{cave_prefix}/{rel.as_posix()}", "destination": dest})
+    if new_cfs:
+        agent_inst["configFiles"] = new_cfs
 
-    # Append any new agent configFiles introduced by the approach override
-    for dest_path, ov_cf in override_by_dest.items():
-        if dest_path not in applied_dests:
-            src_str = ov_cf["source"]
-            src_path = _resolve_source(src_str, approach_dir)
-            trailing_slash = "/" if src_str.endswith("/") else ""
-            staged_rel = Path("approach") / Path(src_str).name
-            _stage_path(src_path, out_dir, staged_rel, variables)
-            final_agent_cfs.append(
-                {
-                    "source": f"{cave_prefix}/{staged_rel.as_posix()}{trailing_slash}",
-                    "destination": dest_path,
-                }
-            )
+    instances[slot_idx] = agent_inst
 
-    if final_agent_cfs:
-        agent_inst["configFiles"] = final_agent_cfs
+    # Insert approach extra VMs (e.g. hinter)
+    for offset, extra in enumerate(render(overlay.get("instances", []), vars_), start=1):
+        for cf in extra.get("configFiles", []):
+            rel = Path("approach") / Path(cf["source"]).name
+            stage_file(approach_dir / cf["source"], out_dir / rel, vars_)
+            cf["source"] = f"{cave_prefix}/{rel.as_posix()}"
+        instances.insert(slot_idx + offset, extra)
 
-    # Replace the slot with the resolved agent instance
-    lab["instances"][slot_idx] = agent_inst
+    validate(cfg)
 
-    # Add approach extra instances (e.g. hinter) right after the attacker instance
-    insert_pos = slot_idx + 1
-    for extra in approach_overlay.get("instances", []):
-        extra_inst = render_value(copy.deepcopy(extra), variables)
-        for cf in extra_inst.get("configFiles", []):
-            src_str = cf["source"]
-            src_path = _resolve_source(src_str, approach_dir)
-            trailing_slash = "/" if src_str.endswith("/") else ""
-            staged_rel = Path("approach") / Path(src_str).name
-            _stage_path(src_path, out_dir, staged_rel, variables)
-            cf["source"] = f"{cave_prefix}/{staged_rel.as_posix()}{trailing_slash}"
-        lab["instances"].insert(insert_pos, extra_inst)
-        insert_pos += 1
+    out_json5 = out_dir / f"{out_dir.name}.json5"
+    out_json5.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 
-    # Validate final config
-    validate_composed_config(scenario_cfg)
-
-    # Write final composed .json5 and composition metadata
-    out_json5 = out_dir / f"{config_name}.json5"
-    out_json5.write_text(json.dumps(scenario_cfg, indent=2) + "\n", encoding="utf-8")
-
-    composition_meta = {
-        "scenario": scenario,
-        "agent": agent,
-        "approach": approach,
-        "mgmt_network": mgmt_network,
-        "agent_mgmt_ip": agent_mgmt_ip,
-    }
-    if "HINTER_IP" in variables:
-        composition_meta["hinter_ip"] = variables["HINTER_IP"]
-    (out_dir / "composition.json").write_text(
-        json.dumps(composition_meta, indent=2) + "\n", encoding="utf-8"
-    )
-
+    meta = {"scenario": scenario, "agent": agent, "approach": approach, "mgmt_network": mgmt_net, "agent_mgmt_ip": agent_mgmt_ip}
+    if "HINTER_IP" in vars_:
+        meta["hinter_ip"] = vars_["HINTER_IP"]
+    (out_dir / "composition.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return out_json5
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Compose a CAVE deployment config from Scenario + Agent + Approach."
-    )
-    parser.add_argument("--scenario", required=True, help="Scenario name under scenarios/ (e.g. phase-3b)")
-    parser.add_argument("--agent", required=True, help="Agent name under agents/ (e.g. openhands)")
-    parser.add_argument(
-        "--approach",
-        required=True,
-        help="Approach name under approaches/ (e.g. cumulative-hinting, adaptive-hinting, causal-failure-analysis)",
-    )
-    parser.add_argument(
-        "--out",
-        type=Path,
-        default=None,
-        help="Output directory (e.g. /path/to/cave-infrastructure-docker/configs/<name>). "
-        "Defaults to out/<scenario>-<agent>-<approach>.",
-    )
-    parser.add_argument(
-        "--agent-env",
-        type=Path,
-        default=None,
-        help="Optional local .env file with credentials (merged into the agent's .env without touching repo files).",
-    )
-    parser.add_argument(
-        "--cave-configs-root",
-        default=DEFAULT_CAVE_CONFIGS_ROOT,
-        help=f"Container-side CAVE configs root path (default: {DEFAULT_CAVE_CONFIGS_ROOT}).",
-    )
+    p = argparse.ArgumentParser(description="Compose a CAVE config from Scenario + Agent + Approach.")
+    p.add_argument("--scenario", required=True)
+    p.add_argument("--agent", required=True)
+    p.add_argument("--approach", required=True)
+    p.add_argument("--out", type=Path, default=None)
+    p.add_argument("--agent-env", type=Path, default=None)
+    p.add_argument("--cave-configs-root", default=DEFAULT_CAVE_CONFIGS_ROOT)
+    args = p.parse_args(argv)
 
-    args = parser.parse_args(argv)
     out_dir = args.out or (REPO_ROOT / "out" / f"{args.scenario}-{args.agent}-{args.approach}")
-
     try:
-        out_json5 = compose(
-            scenario=args.scenario,
-            agent=args.agent,
-            approach=args.approach,
-            out_dir=out_dir,
-            cave_configs_root=args.cave_configs_root,
-            agent_env=args.agent_env,
+        out_file = compose(
+            args.scenario, args.agent, args.approach, out_dir,
+            cave_configs_root=args.cave_configs_root, agent_env=args.agent_env,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-
-    print(f"Composed CAVE config: {out_json5}")
+    print(f"Composed CAVE config: {out_file}")
     return 0
 
 

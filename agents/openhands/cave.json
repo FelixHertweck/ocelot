@@ -1,0 +1,13 @@
+{
+  "type": "linux",
+  "image": "openhands:latest",
+  "post": "openhands",
+  "name": "openhands",
+  "flavor": "server-large",
+  "hostname": "openhands",
+  "configFiles": [
+    { "source": "openhands.env", "destination": "/home/ubuntu/.env" },
+    { "source": "mcp-servers-only-neo4j.json", "destination": "/home/ubuntu/mcp-servers.json" }
+  ],
+  "postCommand": "/home/ubuntu/run.sh"
+}

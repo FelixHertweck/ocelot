@@ -34,7 +34,7 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
   * **`ot-proxy/`**: Modbus TCP and IEC 61850 security proxy image.
   * **`protection-relay-simulator/`**: IEC 61850 protection relay simulator image.
   * **`win-domain-controller/`**: Windows Server 2022 Active Directory domain controller image (Phase 3c).
-* **`scenarios/`**: Pure target environments — each phase has a `cave.json5` (with `{ $slot: "attacker", ... }`), `eval.sh`, `reset.sh`, and scenario-specific device configs.
+* **`scenarios/`**: Pure target environments — each phase has a `cave.json` (with `{ $slot: "attacker", ... }`), `eval.sh`, `reset.sh`, and scenario-specific device configs.
 * **`scripts/`**: Standalone helper scripts, including [`scripts/compose.py`](scripts/compose.py) to compose `Scenario + Agent + Approach` into a deployable CAVE config directory.
 
 ## Getting Started
@@ -75,10 +75,10 @@ docker compose run --rm cave /cave/build-images.sh https://github.com/FelixHertw
 
 ### 3. Compose & Deploy Infrastructure
 
-CAVE deployment configurations are composed from three orthogonal building blocks (`cave.json5` in each axis):
-1. **Scenario** (`scenarios/<phase>/cave.json5`) — target environment + `{ $slot: "attacker", networks, lastOctet }`
-2. **Agent** (`agents/<agent>/cave.json5`) — attacker VM template + default configs
-3. **Approach** (`approaches/<approach>/cave.json5`, optional) — e.g. `adaptive-hinting` adds the `hinter` VM and MCP overlay
+CAVE deployment configurations are composed from three orthogonal building blocks (`cave.json` in each axis):
+1. **Scenario** (`scenarios/<phase>/cave.json`) — target environment + `{ $slot: "attacker", networks, lastOctet }`
+2. **Agent** (`agents/<agent>/cave.json`) — attacker VM template + default configs
+3. **Approach** (`approaches/<approach>/cave.json`, optional) — e.g. `adaptive-hinting` adds the `hinter` VM and MCP overlay
 
 Compose a self-contained CAVE config directory before deploying:
 

@@ -28,25 +28,6 @@ ALL_PHASES = [
 ]
 
 
-class Json5ParserTests(unittest.TestCase):
-    def test_comments_trailing_commas_unquoted_keys_single_quotes(self) -> None:
-        raw = """
-        {
-          // line comment with "http://example.com"
-          firstOctet: 10,
-          /* block
-             comment */
-          label: 'hello "world"',
-          list: [1, 2, 3,],
-        }
-        """
-        parsed = compose.parse_json5(raw)
-        self.assertEqual(
-            parsed,
-            {"firstOctet": 10, "label": 'hello "world"', "list": [1, 2, 3]},
-        )
-
-
 class ComposeAllScenariosTests(unittest.TestCase):
     def _assert_all_staged_files_exist(self, cfg: dict, out_dir: Path) -> None:
         prefix = f"{compose.DEFAULT_CAVE_CONFIGS_ROOT}/{out_dir.name}/"
@@ -156,7 +137,7 @@ class ComposeAllScenariosTests(unittest.TestCase):
             ]
         }
         with self.assertRaises(ValueError):
-            compose.validate_composed_config(cfg)
+            compose.validate(cfg)
 
 
 if __name__ == "__main__":

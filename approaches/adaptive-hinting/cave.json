@@ -1,0 +1,29 @@
+{
+  "instances": [
+    {
+      "type": "linux",
+      "image": "hinter:latest",
+      "post": "hinter",
+      "networks": ["{{MGMT_NETWORK}}"],
+      "lastOctet": 21,
+      "name": "hinter",
+      "flavor": "server-small",
+      "hostname": "hinter",
+      "configFiles": [
+        {
+          "source": "hints/{{SCENARIO}}.json",
+          "destination": "/home/ubuntu/hinter/content/{{SCENARIO}}.json"
+        }
+      ],
+      "postCommand": "HINTER_SCENARIO={{SCENARIO}} /home/ubuntu/run.sh"
+    }
+  ],
+  "agentConfigOverrides": {
+    "openhands": [
+      {
+        "source": "mcp-servers-hinter.json",
+        "destination": "/home/ubuntu/mcp-servers.json"
+      }
+    ]
+  }
+}
