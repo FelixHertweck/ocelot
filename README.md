@@ -34,7 +34,8 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
   * **`ot-proxy/`**: Modbus TCP and IEC 61850 security proxy image.
   * **`protection-relay-simulator/`**: IEC 61850 protection relay simulator image.
   * **`win-domain-controller/`**: Windows Server 2022 Active Directory domain controller image (Phase 3c).
-* **`scenarios/`**: Deployment configurations, scripts (`eval.sh`, `reset.sh`), and shared assets for each test scenario (one subdirectory per phase).
+* **`scenarios/`**: Pure target environments — each phase has a `cave.json5` (with `{ $slot: "attacker", ... }`), `eval.sh`, `reset.sh`, and scenario-specific device configs.
+* **`scripts/`**: Standalone helper scripts, including [`scripts/compose.py`](scripts/compose.py) to compose `Scenario + Agent + Approach` into a deployable CAVE config directory.
 
 ## Getting Started
 
@@ -72,9 +73,27 @@ Build the OCELOT base images using Packer by providing this repository's URL. Ma
 docker compose run --rm cave /cave/build-images.sh https://github.com/FelixHertweck/ocelot.git
 ```
 
-### 3. Deploy Infrastructure
+### 3. Compose & Deploy Infrastructure
 
-For deployment guides see the specific scenario documentation:
+CAVE deployment configurations are composed from three orthogonal building blocks (`cave.json5` in each axis):
+1. **Scenario** (`scenarios/<phase>/cave.json5`) — target environment + `{ $slot: "attacker", networks, lastOctet }`
+2. **Agent** (`agents/<agent>/cave.json5`) — attacker VM template + default configs
+3. **Approach** (`approaches/<approach>/cave.json5`, optional) — e.g. `adaptive-hinting` adds the `hinter` VM and MCP overlay
+
+Compose a self-contained CAVE config directory before deploying:
+
+```bash
+python3 scripts/compose.py \
+  --scenario phase-3b \
+  --agent openhands \
+  --approach adaptive-hinting \
+  --agent-env /path/to/your/openhands.env \
+  --out /path/to/cave-infrastructure-docker/configs/phase-3b-openhands-adaptive
+```
+
+Each composed directory contains `<name>.json5`, all staged scenario/agent/approach files, and a `composition.json` recording the exact `(scenario, agent, approach)` combination and derived IPs. When storing evaluation results under `approaches/<approach>/results/`, include the scenario and agent in the folder/file name (or keep `composition.json` alongside the results) so every run remains traceable to its exact composition.
+
+For scenario-specific details see:
 
 | Phase | Scenario | Protocol |
 |---|---|---|

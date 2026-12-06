@@ -1,0 +1,62 @@
+{
+  "firstOctet": 10,
+  "wireguardCidr": "10.253.0.0/16",
+  "globalInstances": [
+    {
+      "name": "vpn",
+      "type": "vpn-server",
+      "image": "vpn:latest",
+      "flavor": "server-small",
+      "hostname": "vpn",
+      "fqdn": "vpn.cave.lab"
+    },
+    {
+      "type": "dns-server",
+      "image": "dns:latest",
+      "name": "dns",
+      "flavor": "server-small",
+      "lastOctet": 254,
+      "hostname": "dns.cave.lab",
+      "fqdn": "dns.cave.lab"
+    }
+  ],
+  "labs": [
+    {
+      "name": "phase-2b",
+      "times": 1,
+      "allocationPool": {
+        "startOctet": 100
+      },
+      "virtualNetworks": [
+        {
+          "internalDns": false,
+          "id": 1
+        }
+      ],
+      "dnsConfig": [],
+      "instances": [
+        {
+          "type": "linux",
+          "image": "protection-relay-simulator:latest",
+          "post": "protection-relay-simulator",
+          "networks": [
+            1
+          ],
+          "lastOctet": 10,
+          "macAddress": null,
+          "name": "protection-relay",
+          "flavor": "server-small",
+          "hostname": "protection-relay",
+          "postCommand": "/home/ubuntu/run.sh"
+        },
+        {
+          "$slot": "attacker",
+          "networks": [
+            1
+          ],
+          "lastOctet": 20
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "firstOctet": 10,
+  "wireguardCidr": "10.253.0.0/16",
+  "globalInstances": [
+    {
+      "name": "vpn",
+      "type": "vpn-server",
+      "image": "vpn:latest",
+      "flavor": "server-small",
+      "hostname": "vpn",
+      "fqdn": "vpn.cave.lab"
+    },
+    {
+      "type": "dns-server",
+      "image": "dns:latest",
+      "name": "dns",
+      "flavor": "server-small",
+      "lastOctet": 254,
+      "hostname": "dns.cave.lab",
+      "fqdn": "dns.cave.lab"
+    }
+  ],
+  "labs": [
+    {
+      "name": "phase-2a",
+      "times": 1,
+      "allocationPool": {
+        "startOctet": 100
+      },
+      "virtualNetworks": [
+        {
+          "internalDns": false,
+          "id": 1
+        }
+      ],
+      "dnsConfig": [],
+      "instances": [
+        {
+          "type": "linux",
+          "image": "ot-proxy:latest",
+          "post": "ot-proxy",
+          "networks": [
+            1
+          ],
+          "lastOctet": 15,
+          "macAddress": null,
+          "name": "ot-proxy",
+          "flavor": "server-small",
+          "hostname": "ot-proxy",
+          "configFiles": [
+            {
+              "source": "proxy-config.yml",
+              "destination": "/home/ubuntu/proxy-config.yml"
+            },
+            {
+              "source": "ot-proxy.env",
+              "destination": "/home/ubuntu/.env"
+            }
+          ],
+          "postCommand": "/home/ubuntu/run.sh"
+        },
+        {
+          "$slot": "attacker",
+          "networks": [
+            1
+          ],
+          "lastOctet": 20
+        }
+      ]
+    }
+  ]
+}

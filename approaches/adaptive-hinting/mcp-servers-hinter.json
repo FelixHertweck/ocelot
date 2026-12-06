@@ -25,7 +25,7 @@
       }
     },
     "hinter": {
-      "url": "http://10.1.1.21:8080/mcp"
+      "url": "http://{{HINTER_IP}}:8080/mcp"
     }
   }
 }
