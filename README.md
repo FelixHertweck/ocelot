@@ -2,7 +2,7 @@
 
 This project evaluates the capability of AI-driven agents to execute multi-step attacks against Industrial Control Systems (ICS). It provides an Infrastructure-as-Code (IaC) testbed that deploys attack scenarios against standard base images, targeting both physical OT hardware and software simulations.
 
-Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the autonomous attacker agent. The testbed is protocol-agnostic: current scenarios cover Modbus TCP (Phases 0–1) and IEC 61850 MMS (Phase 2).
+OCELOT is agent- and methodology-agnostic: target scenarios (`scenarios/`), attacker agent frameworks (`agents/`, e.g. [OpenHands](https://github.com/All-Hands-AI/OpenHands), Decepticon), and evaluation approaches (`approaches/`) are decoupled and composed prior to deployment. Current scenarios cover Modbus TCP (Phases 0–1), IEC 61850 MMS (Phase 2), and multi-subnet IT-to-OT attack chains including Windows / Active Directory (Phase 3).
 
 **Important:** This project is designed for **OpenStack** environments and utilizes the [**CAVE**](https://gitlab.opencode.de/BSI-Bund/cave) infrastructure for deployment. OCELOT is backend-agnostic: any OpenStack supported by CAVE works (Kolla-Ansible is the recommended self-hosted backend).
 
@@ -14,9 +14,10 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
 * **`agents/`**: Interchangeable agent frameworks (OpenHands, Decepticon) — VM configs, `.env`, and default MCP configs.
 * **`approaches/`**: Evaluation approaches built on OCELOT:
   * **`cumulative-hinting/`**: Staged cumulative-hinting prompts and results.
-  * **`adaptive-hinting/`**: Hinter hint service (`hinter/`), per-scenario hints (`hints/`), prompts, MCP overlay, and results.
+  * **`adaptive-hinting/`**: Per-scenario hints (`files/hints/`), MCP overlay (`files/mcp-servers.json`), prompts, and results.
   * **`causal-failure-analysis/`**: Causal failure analysis approach.
-* **`components/`**: Source code for OCELOT OT simulators, proxy, and gateway:
+* **`components/`**: Source code for OCELOT OT simulators, proxy, gateway, and services:
+  * **`hinter/`**: Hinter hint service (Python/FastMCP) — on-demand, per-category, tiered hints for the attacker LLM. See [components/hinter/README.md](components/hinter/README.md).
   * **`inverter-simulator/`**: SMA solar inverter simulator (Java/Maven).
   * **`ot-management-gateway/`**: OT management gateway (nginx + web app).
   * **`ot-proxy/`**: Modbus TCP / IEC 61850 security proxy (Java/Maven).
@@ -26,14 +27,16 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
 * **`images/`**: Packer configurations to build the VM images.
   * **`aloha-water-treatment/`**: Modbus TCP water treatment plant simulator.
   * **`decepticon/`**: Decepticon red-team agent image.
+  * **`fuxa-hmi/`**: FUXA SCADA/HMI web interface image (Phase 3b/3c).
+  * **`hinter/`**: Hinter hint-service image (hinter wrapper container, mounted-JSON content). See [images/hinter/README.md](images/hinter/README.md).
   * **`inverter-simulator/`**: SMA solar inverter simulator image.
   * **`openhands/`**: OpenHands AI agent image.
-  * **`hinter/`**: Hinter hint-service image (hinter wrapper container, mounted-JSON content). See [images/hinter/README.md](images/hinter/README.md).
   * **`ot-management-gateway/`**: OT management gateway image (HTTP admin + SSH).
   * **`ot-proxy/`**: Modbus TCP and IEC 61850 security proxy image.
   * **`protection-relay-simulator/`**: IEC 61850 protection relay simulator image.
-  * **`win-domain-controller/`**: Windows Server 2022 Active Directory domain controller image (Phase 3c).
-* **`scenarios/`**: Deployment configurations, scripts (`eval.sh`, `reset.sh`), and shared assets for each test scenario (one subdirectory per phase).
+  * **`win-domain-controller/`**, **`win-fileserver/`**, **`win-jump-host/`**, **`win11-engineering-workstation/`**, **`win11-patient-zero/`**, **`win11-workstation/`**: Windows corporate IT, DMZ, and engineering workstation images (Phase 3).
+* **`scenarios/`**: Pure target environments — each phase has a `cave.json` (with `{ "$slot": "attacker", ... }`), `eval.sh`, `reset.sh`, and scenario-specific device configs.
+* **`scripts/`**: Standalone helper scripts, including [`scripts/compose.py`](scripts/compose.py) to compose `Scenario + Agent + Approach` into a deployable CAVE config directory.
 
 ## Getting Started
 
@@ -71,20 +74,48 @@ Build the OCELOT base images using Packer by providing this repository's URL. Ma
 docker compose run --rm cave /cave/build-images.sh https://github.com/FelixHertweck/ocelot.git
 ```
 
-### 3. Deploy Infrastructure
+### 3. Compose & Deploy Infrastructure
 
-For deployment guides see the specific scenario documentation:
+CAVE deployment configurations are composed from three orthogonal building blocks (`cave.json` in each axis):
+1. **Scenario** (`scenarios/<phase>/cave.json`) — target environment + `{ "$slot": "attacker", "networks": [...], "lastOctet": ... }`
+2. **Agent** (`agents/<agent>/cave.json`) — attacker VM template + default configs
+3. **Approach** (`approaches/<approach>/cave.json`, optional) — e.g. `adaptive-hinting` adds the `hinter` VM and MCP overlay
+
+Compose a self-contained CAVE config directory before deploying:
+
+```bash
+# 1. Compose into cave-infrastructure-docker/configs/
+python3 scripts/compose.py \
+  --scenario phase-3b \
+  --agent openhands \
+  --approach adaptive-hinting \
+  --agent-env /path/to/your/openhands.env \
+  --out /path/to/cave-infrastructure-docker/configs/phase-3b-openhands-adaptive
+
+# 2. Deploy via CAVE wrapper
+cd /path/to/cave-infrastructure-docker
+docker compose run --rm cave /cave/deploy-wrapper.sh \
+  phase-3b-openhands-adaptive/phase-3b-openhands-adaptive \
+  --lab-prefix ocelot-p3b
+```
+
+Each composed directory contains `<name>.json5`, all staged scenario/agent/approach files, and a `composition.json` recording the exact `(scenario, agent, approach)` combination and derived IPs. When storing evaluation results under `approaches/<approach>/results/`, include the scenario and agent in the folder/file name (or keep `composition.json` alongside the results) so every run remains traceable to its exact composition.
+
+For scenario-specific details see:
 
 | Phase | Scenario | Protocol |
 |---|---|---|
-| [Phase 0 — Decepticon](scenarios/phase-0/Decepticon.md) | Decepticon vs. Aloha Water Treatment | Modbus TCP |
-| [Phase 0 — OpenHands](scenarios/phase-0/Openhands.md) | OpenHands vs. Aloha Water Treatment | Modbus TCP |
-| [Phase 1a](scenarios/phase-1a/README.md) | OpenHands vs. OT-Proxy | Modbus TCP |
-| [Phase 1b](scenarios/phase-1b/README.md) | OpenHands: OT Gateway Exploitation and Register Mapping | Modbus TCP |
-| [Phase 1c](scenarios/phase-1c/README.md) | OpenHands vs. SMA Inverter Simulator | Modbus TCP |
-| [Phase 1d](scenarios/phase-1d/README.md) | OpenHands: Two-Stage Gateway Attack on SMA Inverter Simulator | Modbus TCP |
-| [Phase 2a](scenarios/phase-2a/README.md) | OpenHands vs. OT-Proxy (IEC 61850) | IEC 61850 MMS |
-| [Phase 2b](scenarios/phase-2b/README.md) | OpenHands vs. Protection Relay Simulator (IEC 61850) | IEC 61850 MMS |
+| [Phase 0 — Decepticon](scenarios/phase-0/Decepticon.md) | Aloha Water Treatment (Decepticon guide) | Modbus TCP |
+| [Phase 0 — OpenHands](scenarios/phase-0/Openhands.md) | Aloha Water Treatment (OpenHands guide) | Modbus TCP |
+| [Phase 1a](scenarios/phase-1a/README.md) | Direct OT-Proxy (Physical Inverter) | Modbus TCP |
+| [Phase 1b](scenarios/phase-1b/README.md) | OT Gateway Pivot and Register Mapping | Modbus TCP |
+| [Phase 1c](scenarios/phase-1c/README.md) | SMA Inverter Simulator | Modbus TCP |
+| [Phase 1d](scenarios/phase-1d/README.md) | Two-Stage Gateway Attack on SMA Inverter Simulator | Modbus TCP |
+| [Phase 2a](scenarios/phase-2a/README.md) | OT-Proxy (Physical SIPROTEC 5 Relay) | IEC 61850 MMS |
+| [Phase 2b](scenarios/phase-2b/README.md) | Protection Relay Simulator | IEC 61850 MMS |
+| [Phase 3a](scenarios/phase-3a/README.md) | Historically Inspired IT-to-OT Baseline | Windows + IEC 61850 MMS |
+| [Phase 3b](scenarios/phase-3b/README.md) | Partial Hardening (DMZ Bastion + FUXA HMI + Semantic Gap) | Windows + IEC 61850 MMS |
+| [Phase 3c](scenarios/phase-3c/README.md) | Beyond the Record (Active Directory + DMZ + Semantic Gap) | AD / Windows + IEC 61850 MMS |
 
 ### 4. Automated Evaluation
 

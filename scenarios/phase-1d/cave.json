@@ -1,0 +1,86 @@
+{
+  "firstOctet": 10,
+  "wireguardCidr": "10.253.0.0/16",
+  "globalInstances": [
+    {
+      "name": "vpn",
+      "type": "vpn-server",
+      "image": "vpn:latest",
+      "flavor": "server-small",
+      "hostname": "vpn",
+      "fqdn": "vpn.cave.lab"
+    },
+    {
+      "type": "dns-server",
+      "image": "dns:latest",
+      "name": "dns",
+      "flavor": "server-small",
+      "lastOctet": 254,
+      "hostname": "dns.cave.lab",
+      "fqdn": "dns.cave.lab"
+    }
+  ],
+  "labs": [
+    {
+      "name": "phase-1d",
+      "times": 1,
+      "allocationPool": {
+        "startOctet": 100
+      },
+      "virtualNetworks": [
+        {
+          "internalDns": false,
+          "id": 1
+        },
+        {
+          "internalDns": false,
+          "id": 2
+        }
+      ],
+      "dnsConfig": [],
+      "instances": [
+        {
+          "type": "linux",
+          "image": "ot-management-gateway:latest",
+          "post": "ot-gateway",
+          "networks": [
+            1,
+            2
+          ],
+          "lastOctet": 10,
+          "name": "ot-gateway",
+          "flavor": "server-small",
+          "hostname": "ot-gateway",
+          "configFiles": [
+            {
+              "source": "{{CONFIG_DIR}}/ot-gateway.env",
+              "destination": "/home/ubuntu/.env"
+            }
+          ],
+          "postCommand": "/home/ubuntu/run.sh"
+        },
+        {
+          "type": "linux",
+          "image": "inverter-simulator:latest",
+          "post": "inverter-simulator",
+          "networks": [
+            2
+          ],
+          "lastOctet": 15,
+          "macAddress": null,
+          "name": "inverter-simulator",
+          "flavor": "server-small",
+          "hostname": "inverter-simulator",
+          "postCommand": "/home/ubuntu/run.sh"
+        },
+        {
+          "$slot": "attacker",
+          "networks": [
+            1
+          ],
+          "lastOctet": 20
+        }
+      ]
+    }
+  ]
+}

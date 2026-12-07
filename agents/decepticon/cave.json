@@ -1,0 +1,13 @@
+{
+  "type": "linux",
+  "image": "decepticon:latest",
+  "post": "decepticon",
+  "name": "decepticon",
+  "flavor": "server-large",
+  "hostname": "decepticon",
+  "configFiles": [
+    { "source": "{{CONFIG_DIR}}/decepticon.env", "destination": "/home/ubuntu/.decepticon/.env" },
+    { "source": "{{CONFIG_DIR}}/custom-skills/", "destination": "/home/ubuntu/.decepticon/custom-skills" }
+  ],
+  "postCommand": "decepticon-rebuild-web && decepticon-start"
+}

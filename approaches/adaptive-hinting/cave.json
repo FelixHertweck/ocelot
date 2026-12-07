@@ -1,0 +1,21 @@
+{
+  "instances": [
+    {
+      "type": "linux",
+      "image": "hinter:latest",
+      "post": "hinter",
+      "networks": ["{{MGMT_NETWORK}}"],
+      "lastOctet": 21,
+      "name": "hinter",
+      "flavor": "server-small",
+      "hostname": "hinter",
+      "configFiles": [
+        {
+          "source": "{{CONFIG_DIR}}/hints/{{SCENARIO}}.json",
+          "destination": "/home/ubuntu/hinter/content/{{SCENARIO}}.json"
+        }
+      ],
+      "postCommand": "HINTER_SCENARIO={{SCENARIO}} /home/ubuntu/run.sh"
+    }
+  ]
+}
