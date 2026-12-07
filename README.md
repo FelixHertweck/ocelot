@@ -14,7 +14,7 @@ Scenarios use [OpenHands](https://github.com/All-Hands-AI/OpenHands) as the auto
 * **`agents/`**: Interchangeable agent frameworks (OpenHands, Decepticon) — VM configs, `.env`, and default MCP configs.
 * **`approaches/`**: Evaluation approaches built on OCELOT:
   * **`cumulative-hinting/`**: Staged cumulative-hinting prompts and results.
-  * **`adaptive-hinting/`**: Per-scenario hints (`hints/`), prompts, MCP overlay, and results.
+  * **`adaptive-hinting/`**: Per-scenario hints (`files/hints/`), MCP overlay (`files/mcp-servers.json`), prompts, and results.
   * **`causal-failure-analysis/`**: Causal failure analysis approach.
 * **`components/`**: Source code for OCELOT OT simulators, proxy, gateway, and services:
   * **`hinter/`**: Hinter hint service (Python/FastMCP) — on-demand, per-category, tiered hints for the attacker LLM. See [components/hinter/README.md](components/hinter/README.md).

@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Compose a deployable CAVE config from Scenario + Agent + Approach.
 
-Reads standard JSON (`cave.json`) from:
-  1. scenarios/<scenario>/cave.json   — target environment + { "$slot": "attacker", ... }
-  2. agents/<agent>/cave.json         — attacker VM template + default config files
-  3. approaches/<approach>/cave.json  — optional overlay (extra VMs + agent config overrides)
-
-Writes a self-contained CAVE directory (including `<name>.json5` for CAVE and `composition.json`).
+Combines three layers into a self-contained CAVE config directory:
+  1. scenarios/<scenario>/       (cave.json + scenario files, copied verbatim)
+  2. agents/<agent>/             (cave.json + agent files, rendered)
+  3. approaches/<approach>/      (optional cave.json + files/ overlay, rendered)
 """
 
 from __future__ import annotations
@@ -15,74 +13,48 @@ import argparse
 import json
 import shutil
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CAVE_CONFIGS_ROOT = "/cave/backend/configs"
 TEXT_EXTS = {".env", ".json", ".json5", ".yml", ".yaml", ".txt", ".conf", ".sh"}
 
 
-def render(obj: Any, vars_: dict[str, Any]) -> Any:
-    """Recursively substitute {{VAR}} placeholders (preserving non-str types on exact match)."""
-    if isinstance(obj, str):
-        for k, v in vars_.items():
-            if obj == f"{{{{{k}}}}}":
-                return v
-        for k, v in vars_.items():
-            obj = obj.replace(f"{{{{{k}}}}}", str(v))
-        return obj
-    if isinstance(obj, list):
-        return [render(x, vars_) for x in obj]
-    if isinstance(obj, dict):
-        return {k: render(v, vars_) for k, v in obj.items()}
-    return obj
+def replace_vars(text: str, vars_: dict[str, object]) -> str:
+    # Substitute typed integer placeholder first ("{{MGMT_NETWORK}}" -> 0)
+    if "MGMT_NETWORK" in vars_:
+        text = text.replace('"{{MGMT_NETWORK}}"', str(vars_["MGMT_NETWORK"]))
+    for key, val in vars_.items():
+        text = text.replace(f"{{{{{key}}}}}", str(val))
+    return text
 
 
-def stage_file(
-    src: Path,
-    dest: Path,
-    vars_: dict[str, Any],
-    env_override: Path | None = None,
+def copy_layer(
+    src_dir: Path,
+    out_dir: Path,
+    vars_: dict[str, object] | None = None,
+    warn_overwrite: bool = False,
+    agent_env: Path | None = None,
 ) -> None:
-    if not src.exists():
-        raise FileNotFoundError(f"Missing configFile: {src}")
-    if src.is_dir():
-        shutil.copytree(src, dest, dirs_exist_ok=True)
+    """Copy files from src_dir into out_dir, optionally rendering {{VAR}} placeholders."""
+    if not src_dir.is_dir():
         return
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if src.suffix not in TEXT_EXTS:
-        shutil.copy2(src, dest)
-        return
-
-    text = render(src.read_text(encoding="utf-8"), vars_)
-    if env_override is not None and src.suffix == ".env":
-        # Append user credentials while keeping scenario-derived HOST_IP at the end
-        override = env_override.read_text(encoding="utf-8").strip()
-        text = f"{text.rstrip()}\n\n# Local overrides ({env_override.name})\n{override}\n"
-        if "HOST_IP=" not in override and "AGENT_MGMT_IP" in vars_:
-            text += f"HOST_IP={vars_['AGENT_MGMT_IP']}\n"
-    dest.write_text(text, encoding="utf-8")
-
-
-def validate(cfg: dict[str, Any]) -> None:
-    for lab in cfg.get("labs", []):
-        nets = {vn["id"] for vn in lab.get("virtualNetworks", [])}
-        names: set[str] = set()
-        ips: dict[tuple[int, int], str] = {}
-        for inst in lab.get("instances", []):
-            name = inst.get("name")
-            if not name or name in names:
-                raise ValueError(f"Missing or duplicate instance name: {name!r}")
-            names.add(name)
-            octet = inst.get("lastOctet")
-            for net in inst.get("networks", []):
-                if nets and net not in nets:
-                    raise ValueError(f"Instance {name!r} uses undefined network {net}")
-                if octet is not None and (net, octet) in ips:
-                    raise ValueError(f"IP collision on net {net} .{octet}: {ips[(net, octet)]} vs {name}")
-                if octet is not None:
-                    ips[(net, octet)] = name
+    for src in src_dir.rglob("*"):
+        rel = src.relative_to(src_dir)
+        if rel == Path("cave.json") or src.is_dir():
+            continue
+        dest = out_dir / rel
+        if warn_overwrite and dest.exists():
+            print(f"Warning: {src} overwrites existing {rel}", file=sys.stderr)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if vars_ is not None and src.suffix in TEXT_EXTS:
+            text = replace_vars(src.read_text(encoding="utf-8"), vars_)
+            if agent_env is not None and src.suffix == ".env":
+                text = text.rstrip() + "\n\n" + agent_env.read_text(encoding="utf-8").strip() + "\n"
+            dest.write_text(text, encoding="utf-8")
+        else:
+            shutil.copy2(src, dest)
 
 
 def compose(
@@ -98,11 +70,19 @@ def compose(
     agent_dir = repo_root / "agents" / agent
     approach_dir = repo_root / "approaches" / approach
 
-    cfg = json.loads((scenario_dir / "cave.json").read_text(encoding="utf-8"))
-    agent_tpl = json.loads((agent_dir / "cave.json").read_text(encoding="utf-8"))
-    approach_file = approach_dir / "cave.json"
-    overlay = json.loads(approach_file.read_text(encoding="utf-8")) if approach_file.is_file() else {}
+    for label, path in (("Scenario", scenario_dir), ("Agent", agent_dir), ("Approach", approach_dir)):
+        if not path.is_dir():
+            raise FileNotFoundError(f"{label} not found: {path}")
+    if agent_env is not None and not agent_env.is_file():
+        raise FileNotFoundError(f"Agent env file not found: {agent_env}")
 
+    out_dir = out_dir.resolve()
+    if out_dir.exists() and any(out_dir.iterdir()) and not (out_dir / "composition.json").is_file():
+        raise ValueError(
+            f"Refusing to overwrite non-composed directory (no composition.json): {out_dir}"
+        )
+
+    cfg = json.loads((scenario_dir / "cave.json").read_text(encoding="utf-8"))
     instances = cfg["labs"][0]["instances"]
     slots = [i for i, inst in enumerate(instances) if inst.get("$slot") == "attacker"]
     if len(slots) != 1:
@@ -110,84 +90,69 @@ def compose(
     slot_idx = slots[0]
     slot = instances[slot_idx]
 
-    mgmt_net = slot.get("mgmtNetwork", slot["networks"][0])
+    mgmt_net = slot["networks"][0]
     first_octet = cfg.get("firstOctet", 10)
-    agent_mgmt_ip = f"{first_octet}.1.{mgmt_net}.{slot['lastOctet']}"
-    vars_: dict[str, Any] = {
+    config_dir = f"{cave_configs_root.rstrip('/')}/{out_dir.name}"
+    vars_: dict[str, object] = {
+        "CONFIG_DIR": config_dir,
         "SCENARIO": scenario,
-        "AGENT": agent,
-        "APPROACH": approach,
         "MGMT_NETWORK": mgmt_net,
-        "AGENT_MGMT_IP": agent_mgmt_ip,
+        "AGENT_MGMT_IP": f"{first_octet}.1.{mgmt_net}.{slot['lastOctet']}",
     }
-    for extra in overlay.get("instances", []):
-        if extra.get("name") == "hinter" and "lastOctet" in extra:
-            vars_["HINTER_IP"] = f"{first_octet}.1.{mgmt_net}.{extra['lastOctet']}"
 
-    out_dir = out_dir.resolve()
-    cave_prefix = f"{cave_configs_root.rstrip('/')}/{out_dir.name}"
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    shutil.copytree(scenario_dir, out_dir, ignore=shutil.ignore_patterns("cave.json"))
+    approach_cfg_file = approach_dir / "cave.json"
+    approach_raw = approach_cfg_file.read_text(encoding="utf-8") if approach_cfg_file.is_file() else ""
+    if approach_raw:
+        for extra in json.loads(approach_raw).get("instances", []):
+            if extra.get("name") == "hinter" and "lastOctet" in extra:
+                vars_["HINTER_IP"] = f"{first_octet}.1.{mgmt_net}.{extra['lastOctet']}"
 
-    # Rewrite scenario-local configFiles
-    for inst in instances:
-        if inst is slot:
-            continue
-        for cf in inst.get("configFiles", []):
-            name = Path(cf["source"]).name
-            slash = "/" if cf["source"].endswith("/") else ""
-            cf["source"] = f"{cave_prefix}/{name}{slash}"
+    # Build in a temporary sibling directory so out_dir is only touched on success
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out_dir.parent, prefix=".compose-") as tmp:
+        stage_dir = Path(tmp) / out_dir.name
+        stage_dir.mkdir()
 
-    # Build attacker instance + apply approach config overrides
-    agent_inst = render(agent_tpl, vars_)
-    agent_inst["networks"] = list(slot["networks"])
-    agent_inst["lastOctet"] = slot["lastOctet"]
+        # 1. Stage layers: scenario (verbatim) -> agent (rendered) -> approach/files (rendered)
+        copy_layer(scenario_dir, stage_dir)
+        copy_layer(agent_dir, stage_dir, vars_=vars_, warn_overwrite=True, agent_env=agent_env)
+        copy_layer(approach_dir / "files", stage_dir, vars_=vars_)
 
-    overrides = {
-        ov["destination"]: ov
-        for ov in render(overlay.get("agentConfigOverrides", {}).get(agent, []), vars_)
-    }
-    new_cfs = []
-    for cf in agent_inst.get("configFiles", []):
-        dest = cf["destination"]
-        if dest in overrides:
-            src_str = overrides.pop(dest)["source"]
-            rel = Path("approach") / Path(src_str).name
-            stage_file(approach_dir / src_str, out_dir / rel, vars_)
-        else:
-            src_str = cf["source"]
-            rel = Path("agent") / Path(src_str).name
-            stage_file(agent_dir / src_str, out_dir / rel, vars_, env_override=agent_env)
-        slash = "/" if src_str.endswith("/") else ""
-        new_cfs.append({"source": f"{cave_prefix}/{rel.as_posix()}{slash}", "destination": dest})
-    for dest, ov in overrides.items():
-        rel = Path("approach") / Path(ov["source"]).name
-        stage_file(approach_dir / ov["source"], out_dir / rel, vars_)
-        new_cfs.append({"source": f"{cave_prefix}/{rel.as_posix()}", "destination": dest})
-    if new_cfs:
-        agent_inst["configFiles"] = new_cfs
+        # 2. Plug agent into attacker slot + append approach instances
+        agent_inst = json.loads(replace_vars((agent_dir / "cave.json").read_text(encoding="utf-8"), vars_))
+        agent_inst["networks"] = list(slot["networks"])
+        agent_inst["lastOctet"] = slot["lastOctet"]
+        instances[slot_idx] = agent_inst
 
-    instances[slot_idx] = agent_inst
+        if approach_raw:
+            extra_instances = json.loads(replace_vars(approach_raw, vars_)).get("instances", [])
+            for offset, extra in enumerate(extra_instances, start=1):
+                instances.insert(slot_idx + offset, extra)
 
-    # Insert approach extra VMs (e.g. hinter)
-    for offset, extra in enumerate(render(overlay.get("instances", []), vars_), start=1):
-        for cf in extra.get("configFiles", []):
-            rel = Path("approach") / Path(cf["source"]).name
-            stage_file(approach_dir / cf["source"], out_dir / rel, vars_)
-            cf["source"] = f"{cave_prefix}/{rel.as_posix()}"
-        instances.insert(slot_idx + offset, extra)
+        # 3. Render remaining {{CONFIG_DIR}} placeholders in the final CAVE JSON
+        final_text = replace_vars(json.dumps(cfg, indent=2) + "\n", vars_)
+        final_cfg = json.loads(final_text)
 
-    validate(cfg)
+        # 4. Verify every referenced configFile actually exists in stage_dir
+        prefix = config_dir + "/"
+        for inst in final_cfg["labs"][0]["instances"]:
+            for cf in inst.get("configFiles", []):
+                src = cf["source"]
+                if src.startswith(prefix):
+                    rel = src[len(prefix) :].rstrip("/")
+                    if not (stage_dir / rel).exists():
+                        raise FileNotFoundError(f"Instance {inst['name']!r} references missing file: {rel}")
 
-    out_json5 = out_dir / f"{out_dir.name}.json5"
-    out_json5.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        (stage_dir / f"{out_dir.name}.json5").write_text(final_text, encoding="utf-8")
+        meta = {k.lower(): v for k, v in vars_.items() if k != "CONFIG_DIR"}
+        meta.update({"agent": agent, "approach": approach})
+        (stage_dir / "composition.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
-    meta = {"scenario": scenario, "agent": agent, "approach": approach, "mgmt_network": mgmt_net, "agent_mgmt_ip": agent_mgmt_ip}
-    if "HINTER_IP" in vars_:
-        meta["hinter_ip"] = vars_["HINTER_IP"]
-    (out_dir / "composition.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    return out_json5
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+        stage_dir.rename(out_dir)
+
+    return out_dir / f"{out_dir.name}.json5"
 
 
 def main(argv: list[str] | None = None) -> int:

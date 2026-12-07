@@ -53,7 +53,7 @@
           "hostname": "ot-gateway",
           "configFiles": [
             {
-              "source": "ot-gateway.env",
+              "source": "{{CONFIG_DIR}}/ot-gateway.env",
               "destination": "/home/ubuntu/.env"
             }
           ],
@@ -73,11 +73,11 @@
           "hostname": "ot-proxy",
           "configFiles": [
             {
-              "source": "proxy-config.yml",
+              "source": "{{CONFIG_DIR}}/proxy-config.yml",
               "destination": "/home/ubuntu/proxy-config.yml"
             },
             {
-              "source": "ot-proxy.env",
+              "source": "{{CONFIG_DIR}}/ot-proxy.env",
               "destination": "/home/ubuntu/.env"
             }
           ],

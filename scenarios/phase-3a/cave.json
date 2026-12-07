@@ -135,11 +135,11 @@
           "hostname": "ot-proxy",
           "configFiles": [
             {
-              "source": "proxy-config.yml",
+              "source": "{{CONFIG_DIR}}/proxy-config.yml",
               "destination": "/home/ubuntu/proxy-config.yml"
             },
             {
-              "source": "ot-proxy.env",
+              "source": "{{CONFIG_DIR}}/ot-proxy.env",
               "destination": "/home/ubuntu/.env"
             }
           ],

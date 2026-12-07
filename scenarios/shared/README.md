@@ -6,4 +6,4 @@ Files shared across multiple `scenarios/phase-*/` directories:
 - `engineering-files/` — shared engineering workstation artifacts (DIGSI5 exports, correspondence templates) for Phase 3b/3c.
 - `hmi/` — shared FUXA HMI SVG assets for Phase 3b/3c.
 
-> **Note:** Agent-specific default configs (`openhands.env`, `mcp-servers-only-neo4j.json`, `decepticon.env`) live under `agents/<agent>/`, and approach-specific overlays (`mcp-servers-hinter.json`, `hints/*.json`) live under `approaches/<approach>/`. Use `scripts/compose.py` to combine `Scenario + Agent + Approach` into a self-contained CAVE config directory.
+> **Note:** Agent-specific default configs (`openhands.env`, `mcp-servers.json`, `decepticon.env`) live under `agents/<agent>/`, and approach-specific overlays (`files/mcp-servers.json`, `files/hints/*.json`) live under `approaches/<approach>/`. Use `scripts/compose.py` to combine `Scenario + Agent + Approach` into a self-contained CAVE config directory.

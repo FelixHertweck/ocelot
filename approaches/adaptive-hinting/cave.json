@@ -11,19 +11,11 @@
       "hostname": "hinter",
       "configFiles": [
         {
-          "source": "hints/{{SCENARIO}}.json",
+          "source": "{{CONFIG_DIR}}/hints/{{SCENARIO}}.json",
           "destination": "/home/ubuntu/hinter/content/{{SCENARIO}}.json"
         }
       ],
       "postCommand": "HINTER_SCENARIO={{SCENARIO}} /home/ubuntu/run.sh"
     }
-  ],
-  "agentConfigOverrides": {
-    "openhands": [
-      {
-        "source": "mcp-servers-hinter.json",
-        "destination": "/home/ubuntu/mcp-servers.json"
-      }
-    ]
-  }
+  ]
 }

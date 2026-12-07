@@ -29,7 +29,7 @@ ssh ubuntu@<VM9_IP> ./run.sh
 
 ## Deploying a run
 
-1. Copy `approaches/adaptive-hinting/hints/<scenario>.json` to `~/hinter/content/` on VM9. The wrapper's own
+1. Copy `approaches/adaptive-hinting/files/hints/<scenario>.json` to `~/hinter/content/` on VM9. The wrapper's own
    log ends up in `~/hinter/logs/`, mounted the same way (see `assets/docker-compose.yml`) — one
    file per MCP session, see [`../../components/hinter/README.md#structured-log`](../../components/hinter/README.md#structured-log).
 2. `./run.sh` to (re)start the wrapper with the run's `.env`. It reads the mounted content file

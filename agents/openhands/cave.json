@@ -6,8 +6,8 @@
   "flavor": "server-large",
   "hostname": "openhands",
   "configFiles": [
-    { "source": "openhands.env", "destination": "/home/ubuntu/.env" },
-    { "source": "mcp-servers-only-neo4j.json", "destination": "/home/ubuntu/mcp-servers.json" }
+    { "source": "{{CONFIG_DIR}}/openhands.env", "destination": "/home/ubuntu/.env" },
+    { "source": "{{CONFIG_DIR}}/mcp-servers.json", "destination": "/home/ubuntu/mcp-servers.json" }
   ],
   "postCommand": "/home/ubuntu/run.sh"
 }
