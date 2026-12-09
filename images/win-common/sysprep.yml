@@ -27,6 +27,11 @@
 - name: Decrypt the OS volume if BitLocker/Device Encryption is on
   ansible.windows.win_powershell:
     script: |
+      # Server Core has no BitLocker module, so nothing can be encrypted.
+      if (-not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) {
+        Write-Output 'BitLocker module not present, skipping'
+        return
+      }
       $vol = Get-BitLockerVolume -MountPoint C:
       if ($vol.VolumeStatus -ne 'FullyDecrypted') {
         Disable-BitLocker -MountPoint C: | Out-Null
@@ -77,7 +82,7 @@
               Set-Content -Path $marker -Value 'TIMEOUT - sysprep still running after 30 minutes' -Encoding ASCII
               exit 1
           }
-          $state = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ImageState
+          $state = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State').ImageState
           if ($p.ExitCode -ne 0) {
               Set-Content -Path $marker -Value "FAILED - sysprep exit code $($p.ExitCode), ImageState=$state" -Encoding ASCII
               exit 1
@@ -131,7 +136,7 @@
 - name: Read the verdict off the box that stayed up
   ansible.windows.win_shell: |
     $m = if (Test-Path 'C:\Windows\Temp\sysprep-result.txt') { (Get-Content 'C:\Windows\Temp\sysprep-result.txt' -Raw).Trim() } else { 'no marker' }
-    $s = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ImageState
+    $s = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State').ImageState
     Write-Output "$m | ImageState=$s"
   register: sysprep_final
   changed_when: false
