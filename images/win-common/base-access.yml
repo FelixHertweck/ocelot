@@ -1,6 +1,6 @@
 ---
 # Shared first half of every Windows image build: remote access (OpenSSH + the
-# fleet caveadmin pubkey, RDP), Defender off, ICMP allowed, then the single
+# fleet caveadmin pubkey, RDP), sleep off, Defender off, ICMP allowed, then the single
 # mid-build reboot. Include right after wait-for-first-boot.yml, before the
 # per-image tasks. Optional per-image vars:
 #   hostname                when set, the machine is renamed before the reboot;
@@ -9,6 +9,15 @@
 #   rdp_users_match_admins  sync "Remote Desktop Users" to local Administrators
 #                           (default true); set false where that group is not
 #                           meaningful yet, e.g. a not-yet-promoted DC.
+
+# Windows 11 sleeps after idle and WinRM traffic doesn't count as activity;
+# a sleeping VM drops the Ansible connection mid-task without a reset.
+- name: Disable sleep, hibernation and display timeout
+  ansible.windows.win_shell: |
+    powercfg /change standby-timeout-ac 0
+    powercfg /change hibernate-timeout-ac 0
+    powercfg /change monitor-timeout-ac 0
+    powercfg /hibernate off
 
 - name: Ensure OpenSSH Server capability is present
   ansible.windows.win_powershell:
