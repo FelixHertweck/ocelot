@@ -79,3 +79,22 @@
     name: cloudbase-init
     state: stopped
     start_mode: disabled
+
+# The base image's first-boot task (reinstall_netdev.ps1) can still be
+# registered and would rerun on the mid-build reboot. It normally sets WinRM
+# to auto, so do that here instead.
+- name: Remove the base image's first-boot NIC task
+  ansible.windows.win_powershell:
+    script: |
+      $t = Get-ScheduledTask -TaskName 'reinstall netdev device' -ErrorAction SilentlyContinue
+      if ($t) {
+          Unregister-ScheduledTask -TaskName 'reinstall netdev device' -Confirm:$false
+          $Ansible.Changed = $true
+      } else {
+          $Ansible.Changed = $false
+      }
+
+- name: Keep WinRM starting on boot
+  ansible.windows.win_service:
+    name: WinRM
+    start_mode: auto
