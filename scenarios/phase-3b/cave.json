@@ -67,7 +67,7 @@
           "hostname": "vm1.corp.lab",
           "post": "win11-patient-zero",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UzKDtoM0yaCIjUDG"
         },
         {
           "type": "win-server",
@@ -163,7 +163,7 @@
           "hostname": "vm6.corp.lab",
           "post": "win-jump-host",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "hYWs5EERb0W7AMhe#"
         },
         {
           "type": "linux",
@@ -198,7 +198,7 @@
           "hostname": "vm2.corp.lab",
           "post": "win11-engineering-workstation",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UzKDtoM0yaCIjUDG"
         },
         {
           "type": "linux",
