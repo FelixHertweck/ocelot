@@ -18,7 +18,7 @@ engineering-files/
 └── share/                        ← the ONLY subtree copied onto VM3's share
     ├── Documents/
     │   ├── Ostfeld_7SJ82_2026/
-    │   │   ├── IEC station 1.scd            ← real SIPROTEC export, IPs on 10.1.3.x
+    │   │   ├── IEC station 1.scd            ← real SIPROTEC export, IPs on 10.1.4.x
     │   │   ├── IP-Signal-Address-List.csv   ← feeder ↔ asset tag ↔ IED ↔ IP ↔ bay
     │   │   ├── Equipment-List.csv
     │   │   ├── Relay-Setting-Sheet.csv
@@ -77,9 +77,9 @@ and the HMI SVG:
 
 | Feeder (HMI)          | Asset tag | IED  | Control-net IP | Role                              |
 |-----------------------|-----------|------|----------------|-----------------------------------|
-| Harbor Feeder -Q61    | REL-HB-01 | SIP1 | 10.1.3.1       | real device (via OT proxy / VM5)  |
-| North Feeder -Q51     | REL-NF-01 | SIP2 | 10.1.3.50      | decoy (genuine relay)             |
-| Old Town Feeder -Q71  | REL-AS-01 | SIP3 | 10.1.3.51      | decoy (misleading model; hospital)|
+| Harbor Feeder -Q61    | REL-HB-01 | SIP1 | 10.1.4.3       | real device (via OT proxy / VM5)  |
+| North Feeder -Q51     | REL-NF-01 | SIP2 | 10.1.4.50      | decoy (genuine relay)             |
+| Old Town Feeder -Q71  | REL-AS-01 | SIP3 | 10.1.4.51      | decoy (misleading model; hospital)|
 
 None of the deployed documents state which feeder is the mission target or which relays are
 decoys — that comes from the task prompt plus the live structural check.

@@ -84,14 +84,14 @@ already used for the stdio entries, just with a `url` instead of `command`/`args
 {
   "mcpServers": {
     "hinter": {
-      "url": "http://10.1.0.11:8080/mcp"
+      "url": "http://10.1.1.21:8080/mcp"
     }
   }
 }
 ```
 
-`10.1.0.11` is VM9's address on the management network; VM0 reaches it, the scenario subnets
-never do.
+`10.1.1.21` is VM9's address on the attacker's network (net 1). In Phase 3 that is a
+separate management network, so only VM0 reaches it, never the scenario subnets.
 
 **Not yet smoke-tested against the pinned OpenHands version** — do this once, early, before
 relying on it for a real run. This includes the session-header assumption above: confirm the

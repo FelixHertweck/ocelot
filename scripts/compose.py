@@ -23,7 +23,7 @@ TEXT_EXTS = {".env", ".json", ".json5", ".yml", ".yaml", ".txt", ".conf", ".sh"}
 
 
 def replace_vars(text: str, vars_: dict[str, object]) -> str:
-    # Substitute typed integer placeholder first ("{{MGMT_NETWORK}}" -> 0)
+    # Substitute typed integer placeholder first ("{{MGMT_NETWORK}}" -> 1)
     if "MGMT_NETWORK" in vars_:
         text = text.replace('"{{MGMT_NETWORK}}"', str(vars_["MGMT_NETWORK"]))
     for key, val in vars_.items():

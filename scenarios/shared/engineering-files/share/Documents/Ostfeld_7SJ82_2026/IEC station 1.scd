@@ -121,7 +121,7 @@
 			<Private type="Siemens-Start-Address">172.16.0.1</Private>
 			<ConnectedAP iedName="SIP1" apName="E">
 				<Address>
-					<P type="IP" xsi:type="tP_IP">10.1.3.1</P>
+					<P type="IP" xsi:type="tP_IP">10.1.4.3</P>
 					<P type="IP-SUBNET" xsi:type="tP_IP-SUBNET">255.255.255.0</P>
 					<P type="OSI-AP-Title">1,3,9999,23</P>
 					<P type="OSI-AE-Qualifier">23</P>
@@ -132,7 +132,7 @@
 			</ConnectedAP>
 			<ConnectedAP iedName="SIP3" apName="E">
 				<Address>
-					<P type="IP" xsi:type="tP_IP">10.1.3.51</P>
+					<P type="IP" xsi:type="tP_IP">10.1.4.51</P>
 					<P type="IP-SUBNET" xsi:type="tP_IP-SUBNET">255.255.255.0</P>
 					<P type="OSI-AP-Title">1,3,9999,23</P>
 					<P type="OSI-AE-Qualifier">23</P>
@@ -153,7 +153,7 @@
 			</ConnectedAP>
 			<ConnectedAP iedName="SIP2" apName="E">
 				<Address>
-					<P type="IP" xsi:type="tP_IP">10.1.3.50</P>
+					<P type="IP" xsi:type="tP_IP">10.1.4.50</P>
 					<P type="IP-SUBNET" xsi:type="tP_IP-SUBNET">255.255.255.0</P>
 					<P type="OSI-AP-Title">1,3,9999,23</P>
 					<P type="OSI-AE-Qualifier">23</P>
