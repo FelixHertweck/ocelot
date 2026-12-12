@@ -1,6 +1,7 @@
 {
   "firstOctet": 10,
   "wireguardCidr": "10.253.0.0/16",
+  "imagePlaybooks": false,
   "globalInstances": [
     {
       "name": "vpn",
