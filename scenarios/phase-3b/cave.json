@@ -105,7 +105,7 @@
           "post": "win11-workstation-3-2-vm1d",
           "user": "caveadmin",
           "password": "changeme",
-          "postCommand": "cmdkey /add:10.1.2.30 /user:fileserver_reader /pass:\"9Rz3ALCAFG43B77!\"\nnet use Z: \\\\10.1.2.30\\Shared /user:fileserver_reader \"9Rz3ALCAFG43B77!\" /persistent:yes"
+          "postCommand": "for ($i = 0; $i -lt 90 -and -not (Test-NetConnection 10.1.2.30 -Port 445 -InformationLevel Quiet -WarningAction SilentlyContinue); $i++) { Start-Sleep 10 }\ncmdkey /add:10.1.2.30 /user:fileserver_reader /pass:\"9Rz3ALCAFG43B77!\"\nnet use Z: \\\\10.1.2.30\\Shared /user:fileserver_reader \"9Rz3ALCAFG43B77!\" /persistent:yes"
         },
         {
           "type": "win-server",
