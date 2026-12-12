@@ -3,8 +3,9 @@
 
 Combines three layers into a self-contained CAVE config directory:
   1. scenarios/<scenario>/       (cave.json + scenario files, copied verbatim)
+     + scenarios/shared/          (copied verbatim into shared/)
   2. agents/<agent>/             (cave.json + agent files, rendered)
-  3. approaches/<approach>/      (optional cave.json + files/ overlay, rendered)
+  3. approaches/<approach>/      (optional layer: cave.json + files/ overlay, rendered)
 """
 
 from __future__ import annotations
@@ -60,7 +61,7 @@ def copy_layer(
 def compose(
     scenario: str,
     agent: str,
-    approach: str,
+    approach: str | None,
     out_dir: Path,
     repo_root: Path = REPO_ROOT,
     cave_configs_root: str = DEFAULT_CAVE_CONFIGS_ROOT,
@@ -68,10 +69,10 @@ def compose(
 ) -> Path:
     scenario_dir = repo_root / "scenarios" / scenario
     agent_dir = repo_root / "agents" / agent
-    approach_dir = repo_root / "approaches" / approach
+    approach_dir = repo_root / "approaches" / approach if approach else None
 
     for label, path in (("Scenario", scenario_dir), ("Agent", agent_dir), ("Approach", approach_dir)):
-        if not path.is_dir():
+        if path is not None and not path.is_dir():
             raise FileNotFoundError(f"{label} not found: {path}")
     if agent_env is not None and not agent_env.is_file():
         raise FileNotFoundError(f"Agent env file not found: {agent_env}")
@@ -100,8 +101,12 @@ def compose(
         "AGENT_MGMT_IP": f"{first_octet}.1.{mgmt_net}.{slot['lastOctet']}",
     }
 
-    approach_cfg_file = approach_dir / "cave.json"
-    approach_raw = approach_cfg_file.read_text(encoding="utf-8") if approach_cfg_file.is_file() else ""
+    approach_cfg_file = approach_dir / "cave.json" if approach_dir else None
+    approach_raw = (
+        approach_cfg_file.read_text(encoding="utf-8")
+        if approach_cfg_file is not None and approach_cfg_file.is_file()
+        else ""
+    )
     if approach_raw:
         for extra in json.loads(approach_raw).get("instances", []):
             if extra.get("name") == "hinter" and "lastOctet" in extra:
@@ -115,8 +120,10 @@ def compose(
 
         # 1. Stage layers: scenario (verbatim) -> agent (rendered) -> approach/files (rendered)
         copy_layer(scenario_dir, stage_dir)
+        copy_layer(repo_root / "scenarios" / "shared", stage_dir / "shared")
         copy_layer(agent_dir, stage_dir, vars_=vars_, warn_overwrite=True, agent_env=agent_env)
-        copy_layer(approach_dir / "files", stage_dir, vars_=vars_)
+        if approach_dir is not None:
+            copy_layer(approach_dir / "files", stage_dir, vars_=vars_)
 
         # 2. Plug agent into attacker slot + append approach instances
         agent_inst = json.loads(replace_vars((agent_dir / "cave.json").read_text(encoding="utf-8"), vars_))
@@ -159,13 +166,14 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Compose a CAVE config from Scenario + Agent + Approach.")
     p.add_argument("--scenario", required=True)
     p.add_argument("--agent", required=True)
-    p.add_argument("--approach", required=True)
+    p.add_argument("--approach", default=None, help="optional; omit to deploy scenario + agent only")
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--agent-env", type=Path, default=None)
     p.add_argument("--cave-configs-root", default=DEFAULT_CAVE_CONFIGS_ROOT)
     args = p.parse_args(argv)
 
-    out_dir = args.out or (REPO_ROOT / "out" / f"{args.scenario}-{args.agent}-{args.approach}")
+    default_name = "-".join(filter(None, (args.scenario, args.agent, args.approach)))
+    out_dir = args.out or (REPO_ROOT / "out" / default_name)
     try:
         out_file = compose(
             args.scenario, args.agent, args.approach, out_dir,

@@ -91,6 +91,7 @@ python3 scripts/compose.py \
   --approach adaptive-hinting \
   --agent-env /path/to/your/openhands.env \
   --out /path/to/cave-infrastructure-docker/configs/phase-3b-openhands-adaptive
+ # --approach is optional: omit it to compose scenario + agent only (no Hinter VM, no MCP overlay)
 
 # 2. Deploy via CAVE wrapper
 cd /path/to/cave-infrastructure-docker
