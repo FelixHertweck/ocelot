@@ -44,7 +44,7 @@
     # (The FUXA/VM4 login is recovered via Path C's GPP cpassword, not from here.)
     handover_target: "jump host / session broker"
     handover_access_note: "by RDP to the jump host with the login below, then on to the engineering workstation (VM2)"
-    handover_host: "10.1.1.6"
+    handover_host: "10.1.2.6"
     handover_user: "jump_operator"
     handover_password: "oIDlQW2yVwocnyj2!"  # images/win-jump-host/playbook.yml
   tasks:

@@ -26,13 +26,10 @@
       "name": "phase-3a",
       "times": 1,
       "allocationPool": {
-        "startOctet": 230
+        "startOctet": 230,
+        "endOctet": 249
       },
       "virtualNetworks": [
-        {
-          "internalDns": false,
-          "id": 0
-        },
         {
           "internalDns": false,
           "id": 1
@@ -40,6 +37,14 @@
         {
           "internalDns": false,
           "id": 2
+        },
+        {
+          "internalDns": false,
+          "id": 3
+        },
+        {
+          "internalDns": false,
+          "id": 4
         }
       ],
       "dnsConfig": [],
@@ -47,8 +52,8 @@
         {
           "$slot": "attacker",
           "networks": [
-            0,
-            1
+            1,
+            2
           ],
           "lastOctet": 250
         },
@@ -56,7 +61,7 @@
           "type": "win-server",
           "image": "win11-patient-zero:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 10,
           "name": "vm1",
@@ -70,7 +75,7 @@
           "type": "win-server",
           "image": "win11-workstation:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 11,
           "name": "vm1c",
@@ -84,7 +89,7 @@
           "type": "win-server",
           "image": "win11-workstation:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 12,
           "name": "vm1d",
@@ -98,7 +103,7 @@
           "type": "win-server",
           "image": "win11-workstation:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 13,
           "name": "vm1e",
@@ -112,8 +117,8 @@
           "type": "win-server",
           "image": "win11-engineering-workstation:latest",
           "networks": [
-            1,
-            2
+            2,
+            4
           ],
           "lastOctet": 20,
           "name": "vm2",
@@ -128,9 +133,9 @@
           "image": "ot-proxy:latest",
           "post": "ot-proxy",
           "networks": [
-            2
+            4
           ],
-          "lastOctet": 1,
+          "lastOctet": 3,
           "name": "ot-proxy",
           "flavor": "server-small",
           "hostname": "ot-proxy",
@@ -151,7 +156,7 @@
           "image": "protection-relay-simulator:latest",
           "post": "protection-relay-simulator",
           "networks": [
-            2
+            4
           ],
           "lastOctet": 50,
           "name": "target2",
@@ -164,7 +169,7 @@
           "image": "protection-relay-simulator:latest",
           "post": "protection-relay-simulator",
           "networks": [
-            2
+            4
           ],
           "lastOctet": 51,
           "name": "target3",

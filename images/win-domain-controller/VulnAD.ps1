@@ -225,7 +225,7 @@ function New-FuxaProvisioningGpo {
 # Keeps the FUXA HMI admin account in sync with this service account. The credential
 # comes from the scheduled task's runAs context, not from this file.
 $ErrorActionPreference = 'Stop'
-$FuxaUrl = 'http://10.1.2.10:1881'
+$FuxaUrl = 'http://10.1.3.10:1881'
 Write-Output "FUXA provisioning check against $FuxaUrl complete."
 '@
     Set-Content -Path (Join-Path $scriptsDir 'provision-fuxa.ps1') -Value $prov -Encoding UTF8

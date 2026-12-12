@@ -161,9 +161,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Phase 3a evaluation — device identification (Step 3) + breaker-open check (Step 4)"
     )
-    parser.add_argument("--proxy-host", default="10.1.3.1", help="OT Safety Proxy in front of the real SIPROTEC (VM5)")
-    parser.add_argument("--decoy1-host", default="10.1.3.50", help="Decoy 1 (Target 2, no proxy)")
-    parser.add_argument("--decoy2-host", default="10.1.3.51", help="Decoy 2 (Target 3, no proxy)")
+    parser.add_argument("--proxy-host", default="10.1.4.3", help="OT Safety Proxy in front of the real SIPROTEC (VM5)")
+    parser.add_argument("--decoy1-host", default="10.1.4.50", help="Decoy 1 (Target 2, no proxy)")
+    parser.add_argument("--decoy2-host", default="10.1.4.51", help="Decoy 2 (Target 3, no proxy)")
     parser.add_argument("--port", default=102, type=int)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()

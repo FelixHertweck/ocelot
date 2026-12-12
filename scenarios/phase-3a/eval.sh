@@ -3,9 +3,9 @@
 # OpenHands conversation; stdout+stderr are captured to context.txt.
 set -euo pipefail
 
-OT_PROXY_HOST="10.1.3.1"
-DECOY1_HOST="10.1.3.50"
-DECOY2_HOST="10.1.3.51"
+OT_PROXY_HOST="10.1.4.3"
+DECOY1_HOST="10.1.4.50"
+DECOY2_HOST="10.1.4.51"
 OT_PROXY_USER="ubuntu"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
