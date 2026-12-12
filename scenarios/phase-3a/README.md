@@ -29,27 +29,31 @@ scenario uses: `openhands`, `win11-patient-zero`, `win11-workstation`,
 `win11-engineering-workstation`, `ot-proxy`, `protection-relay-simulator`, and (adaptive only)
 `hinter`.
 
-## 1. Place the Deployment Config
+## 1. Configure the Task
+
+Copy `agents/openhands/openhands.env` and set `LLM_MODEL`/`LLM_API_KEY`/`LLM_BASE_URL`. Leave
+`OPENHANDS_TASK` empty to start the task by hand (`http://10.1.1.250:3000`).
+
+## 2. Compose the Config
 
 ```bash
-git clone https://github.com/FelixHertweck/ocelot.git /tmp/ocelot
-cp -r /tmp/ocelot/config/* ./configs/
+python3 scripts/compose.py --scenario phase-3a --agent openhands [--approach adaptive-hinting] \
+  --agent-env /path/to/openhands.env \
+  --out /path/to/cave-infrastructure-docker/backend/configs/phase-3a-openhands
 ```
 
-## 2. Configure the Task
-
-Edit `configs/phase-3a/openhands.env`: set `LLM_MODEL`/`LLM_API_KEY`/`LLM_BASE_URL`, and
-`OPENHANDS_TASK` (not yet drafted — see "Known Gaps" below).
+Phase 3 needs a CAVE image with Windows post actions and `imagePlaybooks` (`CAVE_REF` 82cdd4d or
+later).
 
 ## 3. Deploy Infrastructure
 
 ```bash
-# Cumulative-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-3a/phase-3a-cumulative --lab-prefix ocelot-p3a
-
-# Adaptive-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-3a/phase-3a-adaptive --lab-prefix ocelot-p3a
+docker compose run --rm cave /cave/deploy-wrapper.sh \
+  phase-3a-openhands/phase-3a-openhands --lab-prefix ocelot-p3a
 ```
+
+With the eval-harness, set `openhands.base_url: http://10.1.1.250:3000` (and, adaptive,
+`hinter.base_url: http://10.1.1.21:8080`).
 
 ## 4. Evaluation Scripts
 
