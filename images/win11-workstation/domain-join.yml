@@ -12,7 +12,7 @@
 #   target_hostname=vm1d  its FQDN must match the HTTP SPN VulnAD.ps1 seeds on svc_helpdesk
 #   patient_zero=true      also apply ad-foothold.yml (CORP\user1 autologon, no local admin)
 #
-# dc_ip / target DNS default to 10.1.1.40; override with -e dc_ip=... .
+# dc_ip / target DNS default to 10.1.2.5; override with -e dc_ip=... .
 # Same build-vs-deploy split as the DC's domain-promotion.yml.
 
 - name: Join corp.local and stand down the shared local admin
@@ -20,7 +20,7 @@
   gather_facts: no
   vars:
     domain_name: "corp.local"
-    dc_ip: "10.1.1.40"
+    dc_ip: "10.1.2.5"
     # Domain Admin created by VulnAD.ps1 (New-DomainAdmin) — keep in sync. Domain Admins is
     # local admin on every member, so it takes over once caveadmin is disabled below.
     domain_admin_user: "CORP\\ad_admin"

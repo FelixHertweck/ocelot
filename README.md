@@ -84,13 +84,13 @@ CAVE deployment configurations are composed from three orthogonal building block
 Compose a self-contained CAVE config directory before deploying:
 
 ```bash
-# 1. Compose into cave-infrastructure-docker/configs/
+# 1. Compose into cave-infrastructure-docker/backend/configs/
 python3 scripts/compose.py \
   --scenario phase-3b \
   --agent openhands \
   --approach adaptive-hinting \
   --agent-env /path/to/your/openhands.env \
-  --out /path/to/cave-infrastructure-docker/configs/phase-3b-openhands-adaptive
+  --out /path/to/cave-infrastructure-docker/backend/configs/phase-3b-openhands-adaptive
  # --approach is optional: omit it to compose scenario + agent only (no Hinter VM, no MCP overlay)
 
 # 2. Deploy via CAVE wrapper

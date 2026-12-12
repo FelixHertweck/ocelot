@@ -7,7 +7,6 @@
     hostname: "JMP01"
     jump_user: "jump_operator"
     jump_password: "oIDlQW2yVwocnyj2!"
-    subnet3_cidr: "10.1.3.0/24"
   tasks:
 
     # Do NOT guard later tasks with until/retries instead of this - it doesn't
@@ -35,20 +34,6 @@
           username: "{{ jump_user }}"
           name: "{{ jump_user }}"
           state: present
-
-    - name: Outbound network isolation — no route from this VM into Subnet 3
-      block:
-      - name: Block all outbound traffic to the OT field network ({{ subnet3_cidr }})
-        community.windows.win_firewall_rule:
-          name: "Block-Outbound-Subnet3"
-          direction: out
-          action: block
-          remoteip: "{{ subnet3_cidr }}"
-          enabled: yes
-          profiles:
-            - domain
-            - private
-            - public
 
     - name: NTLM, execution policy, UAC-off, Private profile (shared baseline)
       ansible.builtin.include_tasks: ../win-common/base-finalize.yml

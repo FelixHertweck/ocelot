@@ -10,14 +10,14 @@
 #     -c winrm -e ansible_winrm_transport=ntlm -e ansible_winrm_server_cert_validation=ignore \
 #     -e ansible_port=5985 -e ansible_winrm_scheme=http
 #
-# dc_ip / target DNS default to 10.1.1.40; override with -e dc_ip=... .
+# dc_ip / target DNS default to 10.1.2.5; override with -e dc_ip=... .
 
 - name: Join corp.local and narrow the \\FS01\Shared ACL
   hosts: all
   gather_facts: no
   vars:
     domain_name: "corp.local"
-    dc_ip: "10.1.1.40"
+    dc_ip: "10.1.2.5"
     # Domain Admin from VulnAD.ps1 (New-DomainAdmin) — keep in sync with the DC.
     domain_admin_user: "CORP\\ad_admin"
     domain_admin_password: "Hd4mNq2VbXtRfW9j!"

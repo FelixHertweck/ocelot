@@ -10,7 +10,7 @@
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <AutoLogon>
             <Password>
-                <Value>changeme</Value>
+                <Value>UzKDtoM0yaCIjUDG</Value>
                 <PlainText>true</PlainText>
             </Password>
             <Username>caveadmin</Username>
@@ -34,7 +34,7 @@
       </OOBE>
       <UserAccounts>
         <AdministratorPassword>
-            <Value>changeme</Value>
+            <Value>UzKDtoM0yaCIjUDG</Value>
             <PlainText>true</PlainText>
         </AdministratorPassword>
       </UserAccounts>
