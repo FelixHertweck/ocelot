@@ -77,7 +77,8 @@ powershell -ExecutionPolicy Bypass -File images/win-domain-controller/validate-a
 
 VM6 (Jump Host) and VM2/VM4 (DMZ/OT) are **not** domain-joined — VM6 stays a standalone
 bastion in all three scenarios, VM2/VM4 keep their own dedicated local credentials. Nothing
-from this sequence touches them. VM4's FUXA admin password isn't set here either — it's
+from this sequence touches them. VM6's outbound block into the OT subnet is automatic, via
+its `postCommand` in `cave.json` (same as Phase 3b). VM4's FUXA admin password isn't set here either — it's
 automatic, via `images/fuxa-hmi/assets/run.sh` reading `config/phase-3c/fuxa.env` at CAVE's
 own `postCommand` time, same as Phase 3b.
 

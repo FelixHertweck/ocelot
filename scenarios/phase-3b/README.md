@@ -47,6 +47,7 @@ because CAVE applies a group's files and commands to every host in it.
 | VM1c | cached VM6 credential (`cmdkey`) + `Desktop\JumpHost.rdp` | `postCommand`, `files/vm1c/` |
 | VM1d | `fileserver_reader` credential + persistent `Z:` to `\\10.1.1.30\Shared` | `postCommand` |
 | VM1e | note with VM2's `substation_engineer` login | `files/vm1e/` |
+| VM6 | outbound firewall block into the OT subnet (`10.1.3.0/24`) | `postCommand` |
 | VM3 | engineering files on the share + handover email (FUXA login) + Siemens catalog PDF | `shared/engineering-files/share/` (staged by `compose.py`), `files/vm3/`, `postCommand` |
 
 `files/vm3/remote-access-handover.txt` is `shared/engineering-files/correspondence-templates/`
