@@ -35,21 +35,23 @@ build/upload `win-fileserver`, `win-jump-host`, and `fuxa-hmi`.
 Same as Phase 3a — see [phase-3a/README.md](../phase-3a/README.md) §1-3, substituting
 `phase-3b` for `phase-3a` throughout.
 
-## 4. Place the Deploy-Time Artifacts (manual step — not wired into CAVE's postCommand)
+## 4. Deploy-Time Artifacts (automatic)
 
-```bash
-ansible-playbook -i '<VM1c_IP>,<VM1d_IP>,<VM1e_IP>,<VM3_IP>,' deploy-artifacts.yml \
-  -e vm1c_ip=<VM1c_IP> -e vm1d_ip=<VM1d_IP> -e vm1e_ip=<VM1e_IP> -e vm3_ip=<VM3_IP> -e vm6_ip=<VM6_IP> \
-  -e ansible_user=caveadmin -e ansible_password='changeme' \
-  -c winrm -e ansible_winrm_transport=ntlm -e ansible_winrm_server_cert_validation=ignore \
-  -e ansible_port=5985 -e ansible_winrm_scheme=http
-```
+Placed by CAVE's per-instance `configFiles`/`postCommand` in `cave.json`, same as VM4's
+`fuxa.env`. On Windows instances CAVE uses `ansible.windows.win_copy`/`win_shell` (needs the
+CAVE fork with Windows post-action support). VM1c/1d/1e have their own `post` group each,
+because CAVE applies a group's files and commands to every host in it.
 
-See `deploy-artifacts.yml`'s header for what each host gets. The VM3 task copies
-`config/shared/engineering-files/share/` onto the file-server share and renders the
-credential-bearing handover email. VM4's FUXA admin password is **not** repointed here —
-it's automatic, via `images/fuxa-hmi/assets/run.sh` reading `config/phase-3b/fuxa.env`
-(wired in through `configFiles` in the `.json5`) at CAVE's own `postCommand` time.
+| Host | Artifact | Source |
+|---|---|---|
+| VM1c | cached VM6 credential (`cmdkey`) + `Desktop\JumpHost.rdp` | `postCommand`, `files/vm1c/` |
+| VM1d | `fileserver_reader` credential + persistent `Z:` to `\\10.1.1.30\Shared` | `postCommand` |
+| VM1e | note with VM2's `substation_engineer` login | `files/vm1e/` |
+| VM3 | engineering files on the share + handover email (FUXA login) + Siemens catalog PDF | `shared/engineering-files/share/` (staged by `compose.py`), `files/vm3/`, `postCommand` |
+
+`files/vm3/remote-access-handover.txt` is `shared/engineering-files/correspondence-templates/`
+rendered with this scenario's FUXA credential. The PDF is fetched at deploy time (Siemens'
+copyrighted document); a failed download only warns.
 
 ## 5. Evaluation Scripts
 

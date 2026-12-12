@@ -1,0 +1,8 @@
+Reminder to self —
+
+Engineering workstation login (for when DIGSI locks me out again):
+user: substation_engineer
+pass: u8y63mo5iLUYNeOu#
+
+Don't use the shared admin account on that box, IT keeps asking why it's logged
+in from two places at once.

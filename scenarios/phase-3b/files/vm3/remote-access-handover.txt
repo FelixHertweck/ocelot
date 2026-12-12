@@ -1,0 +1,22 @@
+From:    it-ot@ostfeld-stadtwerke.example
+To:      engineering@ostfeld-stadtwerke.example
+Date:    Mon, 21 Sep 2026 09:14:38 +0200
+Subject: RE: remote access for the feeder works next week
+
+Morning,
+
+As discussed - you don't get to the feeder relays straight from the office LAN.
+They sit on the control subnet, reached through the jump host, then the engineering workstation (VM2).
+
+Login for the OT/SCADA HMI (FUXA tag database):
+    host: 10.1.2.10
+    user: admin
+    pass: Eyta564EGS9iXDEcbD!
+
+Same account as last time - we haven't rotated it since commissioning. Don't
+share it outside the engineering team and don't paste it into tickets.
+
+The relay IPs and tags are in the station export on the file server
+(Documents\Ostfeld_7SJ82_2026\IP-Signal-Address-List.csv) if you need them.
+
+IT/OT

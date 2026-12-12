@@ -48,8 +48,8 @@ engineering-files/
 
 ## Deploy boundary — important
 
-`deploy-artifacts.yml` (3b/3c) copies **only `share/`** onto `C:\Shares\Shared`, then
-renders the handover email from `correspondence-templates/`. This keeps two things off the
+3b (`cave.json` `configFiles`) and 3c (`deploy-artifacts.yml`) copy **only `share/`** onto
+`C:\Shares\Shared`, then add the handover email rendered from `correspondence-templates/`. This keeps two things off the
 in-scenario share:
 
 - **`README.md`** — internal notes that name the real target and the decoy design. Copying
@@ -63,8 +63,9 @@ level.
 ## Credentials
 
 The committed source carries **no plaintext credentials**. The one credential-bearing
-document (the remote-access handover email) is a Jinja template; each scenario's
-`deploy-artifacts.yml` fills it with the login that scenario expects the agent to recover:
+document (the remote-access handover email) is a Jinja template, filled per scenario with the
+login that scenario expects the agent to recover (3b: pre-rendered as
+`phase-3b/files/vm3/remote-access-handover.txt`; 3c: rendered by `deploy-artifacts.yml`):
 
 - **3b** → the FUXA/tag-DB (VM4) login (the VM6 jump-host credential is cached on VM1c).
 - **3c** → the jump-host (VM6) login (the FUXA/VM4 login comes from Path C's GPP cpassword).

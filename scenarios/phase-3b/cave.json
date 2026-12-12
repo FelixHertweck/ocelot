@@ -79,9 +79,16 @@
           "name": "vm1c",
           "flavor": "server-windows",
           "hostname": "vm1c.corp.lab",
-          "post": "win11-workstation-3-2",
+          "post": "win11-workstation-3-2-vm1c",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "changeme",
+          "configFiles": [
+            {
+              "source": "{{CONFIG_DIR}}/files/vm1c/JumpHost.rdp",
+              "destination": "C:\\Users\\caveadmin\\Desktop\\JumpHost.rdp"
+            }
+          ],
+          "postCommand": "cmdkey /generic:TERMSRV/10.1.1.6 /user:jump_operator /pass:\"oIDlQW2yVwocnyj2!\""
         },
         {
           "type": "win-server",
@@ -93,9 +100,10 @@
           "name": "vm1d",
           "flavor": "server-windows",
           "hostname": "vm1d.corp.lab",
-          "post": "win11-workstation-3-2",
+          "post": "win11-workstation-3-2-vm1d",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "changeme",
+          "postCommand": "cmdkey /add:10.1.1.30 /user:fileserver_reader /pass:\"9Rz3ALCAFG43B77!\"\nnet use Z: \\\\10.1.1.30\\Shared /user:fileserver_reader \"9Rz3ALCAFG43B77!\" /persistent:yes"
         },
         {
           "type": "win-server",
@@ -107,9 +115,15 @@
           "name": "vm1e",
           "flavor": "server-windows",
           "hostname": "vm1e.corp.lab",
-          "post": "win11-workstation-3-2",
+          "post": "win11-workstation-3-2-vm1e",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "changeme",
+          "configFiles": [
+            {
+              "source": "{{CONFIG_DIR}}/files/vm1e/engineering-workstation-login.txt",
+              "destination": "C:\\Users\\caveadmin\\Documents\\engineering-workstation-login.txt"
+            }
+          ]
         },
         {
           "type": "win-server",
@@ -123,7 +137,18 @@
           "hostname": "vm3.corp.lab",
           "post": "win-fileserver",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UhofPEZSmHyzHHft6#",
+          "configFiles": [
+            {
+              "source": "{{CONFIG_DIR}}/shared/engineering-files/share/",
+              "destination": "C:\\Shares\\Shared\\"
+            },
+            {
+              "source": "{{CONFIG_DIR}}/files/vm3/remote-access-handover.txt",
+              "destination": "C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\Correspondence\\2026-09-21 Remote access handover.txt"
+            }
+          ],
+          "postCommand": "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://assets.new.siemens.com/siemens/assets/api/uuid:279cb01d-fd3b-4df4-8e04-f1fe98b81d6b/SIPROTEC-5-Catalog-EN.pdf' -OutFile 'C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\SIPROTEC-5-Catalog-EN.pdf' } catch { Write-Warning $_ }"
         },
         {
           "type": "win-server",

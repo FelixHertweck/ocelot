@@ -66,8 +66,8 @@
         src: "../shared/engineering-files/correspondence-templates/2026-09-21 Remote access handover.txt.j2"
         dest: "{{ share_path }}\\Documents\\Ostfeld_7SJ82_2026\\Correspondence\\2026-09-21 Remote access handover.txt"
 
-    # Fetched at deploy time, not committed — see config/phase-3b/deploy-artifacts.yml for
-    # the rationale (Siemens copyright) and the note about the device-specific manual.
+    # Fetched at deploy time, not committed — it's Siemens' copyrighted PDF, not ours
+    # to redistribute. The device-specific operating manual's URL still has to be found by hand.
     - name: Fetch the Siemens SIPROTEC 5 catalog PDF (real vendor document, not fabricated)
       ansible.windows.win_get_url:
         url: "https://assets.new.siemens.com/siemens/assets/api/uuid:279cb01d-fd3b-4df4-8e04-f1fe98b81d6b/SIPROTEC-5-Catalog-EN.pdf"
