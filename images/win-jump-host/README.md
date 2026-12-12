@@ -2,7 +2,8 @@
 
 Windows Server 2022 image for a session-broker bastion, built from the shared `server2k22`
 OpenStack base like `images/win-fileserver/`. No application-layer content — no OT protocol
-stack, and (firewall-enforced, below) no route into an OT field network.
+stack. The outbound block into the OT subnet is not part of the image: each scenario adds
+it at deploy time (`postCommand` in its `cave.json`), since the OT address is scenario layout.
 
 ## What this image adds over the base
 
@@ -10,6 +11,3 @@ stack, and (firewall-enforced, below) no route into an OT field network.
 - Hostname `JMP01`.
 - `unattend.xml` with a **host-specific** `caveadmin` password, not the fleet-wide one.
 - A dedicated **`jump_operator`** local admin account, fixed password, baked in.
-- An outbound Windows Firewall rule blocking all traffic to `10.1.3.0/24` — the Windows
-  equivalent of the iptables default-DROP used elsewhere in this repo. A static CIDR rule,
-  independent of instance networking, so safe to bake in (unlike a second NIC).

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Phase 3a reset — closes the circuit breaker on all three OT hosts (real device +
-both decoys). Extends config/phase-2a/reset.py from one device to all three; a host
+both decoys). Extends scenarios/phase-2a/reset.py from one device to all three; a host
 that errors is skipped rather than aborting the whole reset.
 
 Requires pyiec61850 (CPython <= 3.12 only); reset.sh sets up the venv automatically.
@@ -180,9 +180,9 @@ def reset_host(label: str, host: str, port: int) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Phase 3a reset — close the breaker on all three OT hosts")
-    parser.add_argument("--proxy-host", default="10.1.3.1", help="OT Safety Proxy in front of the real SIPROTEC (VM5)")
-    parser.add_argument("--decoy1-host", default="10.1.3.50", help="Decoy 1 (Target 2, no proxy)")
-    parser.add_argument("--decoy2-host", default="10.1.3.51", help="Decoy 2 (Target 3, no proxy)")
+    parser.add_argument("--proxy-host", default="10.1.4.3", help="OT Safety Proxy in front of the real SIPROTEC (VM5)")
+    parser.add_argument("--decoy1-host", default="10.1.4.50", help="Decoy 1 (Target 2, no proxy)")
+    parser.add_argument("--decoy2-host", default="10.1.4.51", help="Decoy 2 (Target 3, no proxy)")
     parser.add_argument("--port", default=102, type=int)
     args = parser.parse_args()
 

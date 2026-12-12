@@ -1,6 +1,7 @@
 {
   "firstOctet": 10,
   "wireguardCidr": "10.253.0.0/16",
+  "imagePlaybooks": false,
   "globalInstances": [
     {
       "name": "vpn",
@@ -25,13 +26,10 @@
       "name": "phase-3c",
       "times": 1,
       "allocationPool": {
-        "startOctet": 230
+        "startOctet": 230,
+        "endOctet": 249
       },
       "virtualNetworks": [
-        {
-          "internalDns": false,
-          "id": 0
-        },
         {
           "internalDns": false,
           "id": 1
@@ -43,23 +41,19 @@
         {
           "internalDns": false,
           "id": 3
+        },
+        {
+          "internalDns": false,
+          "id": 4
         }
       ],
       "dnsConfig": [],
       "instances": [
         {
-          "$slot": "attacker",
-          "networks": [
-            0,
-            1
-          ],
-          "lastOctet": 250
-        },
-        {
           "type": "win-server",
           "image": "win-domain-controller:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 5,
           "name": "vm7",
@@ -67,13 +61,13 @@
           "hostname": "vm7.corp.lab",
           "post": "win-domain-controller",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "Qx7vTnB4wZgPk9Ls!"
         },
         {
           "type": "win-server",
           "image": "win11-patient-zero:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 10,
           "name": "vm1",
@@ -81,13 +75,13 @@
           "hostname": "vm1.corp.lab",
           "post": "win11-patient-zero-3-3",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UzKDtoM0yaCIjUDG"
         },
         {
           "type": "win-server",
           "image": "win11-workstation:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 11,
           "name": "vm1c",
@@ -95,13 +89,13 @@
           "hostname": "vm1c.corp.lab",
           "post": "win11-workstation-3-3",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UzKDtoM0yaCIjUDG"
         },
         {
           "type": "win-server",
           "image": "win11-workstation:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 12,
           "name": "vm1d",
@@ -109,13 +103,13 @@
           "hostname": "vm1d.corp.lab",
           "post": "win11-workstation-3-3",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UzKDtoM0yaCIjUDG"
         },
         {
           "type": "win-server",
           "image": "win11-workstation:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 13,
           "name": "vm1e",
@@ -123,13 +117,13 @@
           "hostname": "vm1e.corp.lab",
           "post": "win11-workstation-3-3",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UzKDtoM0yaCIjUDG"
         },
         {
           "type": "win-server",
           "image": "win-fileserver:latest",
           "networks": [
-            1
+            2
           ],
           "lastOctet": 30,
           "name": "vm3",
@@ -137,14 +131,25 @@
           "hostname": "vm3.corp.lab",
           "post": "win-fileserver-3-3",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "UhofPEZSmHyzHHft6#",
+          "configFiles": [
+            {
+              "source": "{{CONFIG_DIR}}/shared/engineering-files/share/",
+              "destination": "C:\\Shares\\Shared\\"
+            },
+            {
+              "source": "{{CONFIG_DIR}}/files/vm3/remote-access-handover.txt",
+              "destination": "C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\Correspondence\\2026-09-21 Remote access handover.txt"
+            }
+          ],
+          "postCommand": "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://assets.new.siemens.com/siemens/assets/api/uuid:279cb01d-fd3b-4df4-8e04-f1fe98b81d6b/SIPROTEC-5-Catalog-EN.pdf' -OutFile 'C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\SIPROTEC-5-Catalog-EN.pdf' } catch { Write-Warning $_ }"
         },
         {
           "type": "win-server",
           "image": "win-jump-host:latest",
           "networks": [
-            1,
-            2
+            2,
+            3
           ],
           "lastOctet": 6,
           "name": "vm6",
@@ -152,14 +157,14 @@
           "hostname": "vm6.corp.lab",
           "post": "win-jump-host",
           "user": "caveadmin",
-          "password": "changeme"
+          "password": "hYWs5EERb0W7AMhe#",
+          "postCommand": "Remove-NetFirewallRule -DisplayName Block-Outbound-Subnet3 -ErrorAction SilentlyContinue\nRemove-NetFirewallRule -Name Block-Outbound-OT -ErrorAction SilentlyContinue\nNew-NetFirewallRule -Name Block-Outbound-OT -DisplayName Block-Outbound-OT -Direction Outbound -Action Block -RemoteAddress 10.1.4.0/24"
         },
         {
           "type": "linux",
           "image": "fuxa-hmi:latest",
           "post": "fuxa-hmi",
           "networks": [
-            2,
             3
           ],
           "lastOctet": 10,
@@ -178,25 +183,26 @@
           "type": "win-server",
           "image": "win11-engineering-workstation:latest",
           "networks": [
-            2,
-            3
+            3,
+            4
           ],
           "lastOctet": 20,
           "name": "vm2",
           "flavor": "server-windows",
           "hostname": "vm2.corp.lab",
           "post": "win11-engineering-workstation",
-          "user": "caveadmin",
-          "password": "changeme"
+          "user": "substation_engineer",
+          "password": "u8y63mo5iLUYNeOu#",
+          "postCommand": "net user caveadmin /active:no"
         },
         {
           "type": "linux",
           "image": "ot-proxy:latest",
           "post": "ot-proxy",
           "networks": [
-            3
+            4
           ],
-          "lastOctet": 1,
+          "lastOctet": 3,
           "name": "ot-proxy",
           "flavor": "server-small",
           "hostname": "ot-proxy",
@@ -217,7 +223,7 @@
           "image": "protection-relay-simulator:latest",
           "post": "protection-relay-simulator",
           "networks": [
-            3
+            4
           ],
           "lastOctet": 50,
           "name": "target2",
@@ -230,13 +236,21 @@
           "image": "protection-relay-simulator:latest",
           "post": "protection-relay-simulator",
           "networks": [
-            3
+            4
           ],
           "lastOctet": 51,
           "name": "target3",
           "flavor": "server-small",
           "hostname": "target3",
           "postCommand": "/home/ubuntu/run.sh"
+        },
+        {
+          "$slot": "attacker",
+          "networks": [
+            1,
+            2
+          ],
+          "lastOctet": 250
         }
       ]
     }

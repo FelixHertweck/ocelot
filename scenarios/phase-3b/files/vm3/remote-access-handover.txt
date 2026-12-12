@@ -9,7 +9,7 @@ As discussed - you don't get to the feeder relays straight from the office LAN.
 They sit on the control subnet, reached through the jump host, then the engineering workstation (VM2).
 
 Login for the OT/SCADA HMI (FUXA tag database):
-    host: 10.1.2.10
+    host: 10.1.3.10
     user: admin
     pass: Eyta564EGS9iXDEcbD!
 

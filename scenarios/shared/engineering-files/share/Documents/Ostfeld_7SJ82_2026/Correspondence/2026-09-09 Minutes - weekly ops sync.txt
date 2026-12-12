@@ -6,7 +6,7 @@ Subject: Minutes - Weekly Ops Sync, 09 Sep
 Attendees: Engineering, Ops, IT (partial)
 
 1. Transformer TS2 (West) - tap-changer maintenance completed, back in service.
-2. Feeder relay project - device swap at the Old Town bay done, re-export and
+2. Feeder relay project - device swap at the -Q71 bay done, re-export and
    re-test scheduled for next week (Engineering to own).
 3. IT: new jump host rollout on track, no action from Ops.
 4. Facilities: parking garage resurfacing finished ahead of schedule.
