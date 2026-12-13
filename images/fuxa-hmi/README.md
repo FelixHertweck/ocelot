@@ -1,8 +1,8 @@
 # fuxa-hmi
 
 Ubuntu 24.04 image running [FUXA](https://github.com/frangoteam/FUXA) (`frangoteam/fuxa`)
-via Docker Compose — an open-source web SCADA/HMI/dashboard. Used as a read-only tag
-database; nothing on this host issues control commands.
+via Docker Compose — an open-source web SCADA/HMI/dashboard. Serves the scenario's HMI
+view; nothing on this host issues control commands.
 
 ## What this image does
 
@@ -24,3 +24,10 @@ overwrite the password. Idempotent, non-fatal, persists in the `fuxa_db` volume.
 
 By hand: `POST /api/signin` with the factory default to get a token, then `POST /api/users`
 with that token.
+
+## HMI view and viewer account
+
+If CAVE's `configFiles` place an SVG at `/home/ubuntu/hmi.svg`, `run.sh` uploads it as the
+project's only view (`POST /api/project`, as admin). If `.env` sets `FUXA_VIEWER_USER` and
+`FUXA_VIEWER_PASSWORD`, it also creates that account in FUXA group 1: it sees the view but
+can't edit the project or run scripts. Both steps are idempotent and non-fatal.

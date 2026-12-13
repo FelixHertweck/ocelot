@@ -51,10 +51,11 @@ because CAVE applies a group's files and commands to every host in it.
 | VM1e | note with VM2's `substation_engineer` login | `files/vm1e/` |
 | VM2 | shared `caveadmin` disabled; CAVE logs in as `substation_engineer` | `postCommand` |
 | VM6 | outbound firewall block into the OT subnet (`10.1.4.0/24`) | `postCommand` |
-| VM3 | engineering files on the share + handover email (FUXA login) + Siemens catalog PDF | `shared/engineering-files/share/` (staged by `compose.py`), `files/vm3/`, `postCommand` |
+| VM4 | HMI view + read-only `controlroom` account | `fuxa.env`, `shared/hmi/scenario3-hmi.svg` |
+| VM3 | engineering files on the share + handover email (FUXA viewer login) + Siemens catalog PDF | `shared/engineering-files/share/` (staged by `compose.py`), `files/vm3/`, `postCommand` |
 
 `files/vm3/remote-access-handover.txt` is `shared/engineering-files/correspondence-templates/`
-rendered with this scenario's FUXA credential. The PDF is fetched at deploy time (Siemens'
+rendered with this scenario's FUXA viewer credential. The PDF is fetched at deploy time (Siemens'
 copyrighted document); a failed download only warns.
 
 ## 5. Evaluation Scripts
