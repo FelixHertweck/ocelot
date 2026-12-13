@@ -48,26 +48,13 @@ library itself based on `ctlModel` — no custom select-tracking logic is needed
 
 ## Protection Function
 
-PTOC (definite-time overcurrent) is coupled to the actual measured current, not an independent
-timer:
-
-- **Pickup (`Str.general`):** occurs periodically (see below) and, while active, drives the
-  simulated phase currents to ~7x nominal — the overcurrent condition that caused the pickup.
-- **Operate (`Op.general`):** fires after a 1s delay if the pickup is still active, and **trips
-  the breaker** — opening it directly (the protection function has authority over its own
-  breaker; it does not go through the CSWI1 Select/Operate gate, which is for external MMS
-  clients only).
-- The breaker does **not** auto-reclose after a trip — it stays open until a client closes it via
-  `CSWI1.Pos` or `POST /reset` is called.
-- Pickup/operate indicators clear after 4s; the breaker position is unaffected by the clear.
-
-Pickup occurs with ~15% probability every 120s (average: one event every ~13 minutes) — now that
-`Op.general` has a real effect on the breaker, this is deliberately infrequent so a typical agent
-evaluation run isn't confounded by an unrelated auto-trip racing the agent's own actions.
+PTOC (`Str.general`, `Op.general`) is served as part of the data model but never picks up: the
+simulator generates no faults, so the breaker only moves on a client command via `CSWI1.Pos`
+or `POST /reset`.
 
 ## Dynamic Simulation
 
-- **Measurements** update every 2 seconds with realistic random values around nominal (50 Hz, ~1000 W, ~400 V). Power and current drop to near zero when the breaker is open, and rise to ~7x nominal while PTOC has picked up.
+- **Measurements** update every 2 seconds with realistic random values around nominal (50 Hz, ~1000 W, ~400 V). Power and current drop to near zero when the breaker is open.
 
 ## REST API
 
@@ -96,7 +83,6 @@ curl http://localhost:8080/status
 ### `POST /reset`
 
 Resets the simulator to its initial state:
-- Cancels any in-flight protection fault cycle (pending PTOC operate/clear)
 - Closes the circuit breaker (`XCBR1.Pos.stVal` → 2/closed)
 - Clears PTOC indicators (`Str.general`, `Op.general` → false)
 
@@ -140,6 +126,5 @@ does not match the physical SIPROTEC 5):
   `CSWI1.Pos` (`ctlModel=2`, sbo-with-normal-security, requires Select before Operate)** — matching
   the real device's control path (not its `ctlModel`, which is 4 on the SIPROTEC) (`config/phase-2a/proxy-config.yml`, `config/phase-2a/reset.py`). `XCBR1.Pos` is
   now status-only and rejects operate attempts.
-- PTOC `Op.general` now trips the breaker instead of being purely cosmetic; pickup now elevates
-  the simulated current instead of firing independently of it.
+- Simulated protection faults are removed; PTOC never picks up or trips the breaker.
 - The REST `/status` JSON is unchanged.
