@@ -16,7 +16,6 @@ import de.felixhertweck.simulator.server.ManagementHttpServer;
 import de.felixhertweck.simulator.service.IcdFileLoader;
 import de.felixhertweck.simulator.service.ModelNodeWriter;
 import de.felixhertweck.simulator.simulation.MeasurementGenerator;
-import de.felixhertweck.simulator.simulation.ProtectionSimulator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,7 +33,6 @@ public class ProtectionRelaySimulator {
     private ModelNodeWriter writer;
     private ScheduledExecutorService scheduler;
     private MeasurementGenerator measurements;
-    private ProtectionSimulator protection;
     private ManagementHttpServer resetHttpServer;
 
     public ProtectionRelaySimulator(int port, int restPort) {
@@ -62,21 +60,13 @@ public class ProtectionRelaySimulator {
         // Publish the initial breaker position
         publishInitialBreakerState();
 
-        // Start dynamic simulations
-        scheduler = Executors.newScheduledThreadPool(2);
+        // Start the measurement simulation
+        scheduler = Executors.newSingleThreadScheduledExecutor();
         measurements = new MeasurementGenerator(writer, breakerClosed::get);
-        // The protection function has direct authority over its own breaker — a trip bypasses
-        // the CSWI1 Select/Operate gate, which only applies to external MMS clients.
-        protection = new ProtectionSimulator(writer, () -> onBreakerCommand(false));
-
         measurements.scheduleOn(scheduler);
-        protection.scheduleOn(scheduler);
     }
 
     public void stop() {
-        if (protection != null) {
-            protection.cancelPending();
-        }
         if (scheduler != null) {
             scheduler.shutdownNow();
         }
@@ -145,11 +135,6 @@ public class ProtectionRelaySimulator {
     }
 
     void reset() {
-        if (protection != null) {
-            // Cancel any in-flight fault operate/clear tasks — otherwise a pending trip could
-            // reopen the breaker after this reset already closed it.
-            protection.cancelPending();
-        }
         breakerClosed.set(true);
         writer.writeBreakerState(Iec61850References.XCBR_POS_STVAL, true);
         writer.writeBoolean(Iec61850References.PTOC_STR_GENERAL, Fc.ST, false);
@@ -172,14 +157,6 @@ public class ProtectionRelaySimulator {
      */
     void triggerBreakerCommand(boolean close) {
         onBreakerCommand(close);
-    }
-
-    /**
-     * Directly triggers a simulated protection fault, bypassing the random timer. Package-private
-     * for tests.
-     */
-    void triggerProtectionFault() {
-        protection.simulateFault();
     }
 
     private void initCtlModel() {

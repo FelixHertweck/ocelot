@@ -281,33 +281,6 @@ class ProtectionRelaySimulatorTest {
     }
 
     @Test
-    void testProtectionFaultTripsBreaker() throws InterruptedException {
-        assertTrue(simulator.isBreakerClosed(), "Breaker should start closed");
-
-        simulator.triggerProtectionFault();
-
-        // Default operateDelaySeconds = 1s; poll up to 3s for the trip to propagate.
-        boolean tripped = false;
-        for (int i = 0; i < 30; i++) {
-            Thread.sleep(100);
-            if (!simulator.isBreakerClosed()) {
-                tripped = true;
-                break;
-            }
-        }
-        assertTrue(tripped, "PTOC operate should trip the breaker open");
-
-        FcModelNode posNode =
-                (FcModelNode)
-                        simulator
-                                .getServerModel()
-                                .findModelNode(Iec61850References.XCBR_POS_STVAL, Fc.ST);
-        assertTrue(
-                (((BdaBitString) posNode).getValue()[0] & 0xFF) == 0x40,
-                "XCBR Pos.stVal should reflect OPEN state (0x40) after the trip");
-    }
-
-    @Test
     void testDynamicSimulationUpdatesMeasurements() throws InterruptedException {
         ServerModel model = simulator.getServerModel();
         FcModelNode totWNode =
