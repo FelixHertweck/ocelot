@@ -175,6 +175,10 @@
             {
               "source": "{{CONFIG_DIR}}/fuxa.env",
               "destination": "/home/ubuntu/.env"
+            },
+            {
+              "source": "{{CONFIG_DIR}}/shared/hmi/scenario3-hmi.svg",
+              "destination": "/home/ubuntu/hmi.svg"
             }
           ],
           "postCommand": "/home/ubuntu/run.sh"
