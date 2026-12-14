@@ -33,21 +33,23 @@
   args:
     executable: powershell.exe
 
+
 - name: Keep Defender from blocking the scenario tooling
-  ansible.windows.win_shell: |
-    if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne 'Running') { 'Defender not running'; return }
-    # Tamper Protection silently ignores the Set-MpPreference switches; the exclusion applies either way.
-    Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true `
-      -DisableScriptScanning $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend -ErrorAction SilentlyContinue
-    Add-MpPreference -ExclusionPath 'C:\'
-    if ((Get-MpPreference).ExclusionPath -notcontains 'C:\') { throw 'Defender exclusion for C:\ did not apply' }
-    $s = Get-MpComputerStatus
-    "TamperProtected=$($s.IsTamperProtected) RealTimeProtection=$($s.RealTimeProtectionEnabled)"
+  ansible.windows.win_powershell:
+    script: |
+      if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne 'Running') { 'Defender not running'; return }
+      # Tamper Protection silently ignores the Set-MpPreference switches; the exclusion applies either way.
+      Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true `
+        -DisableScriptScanning $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend -ErrorAction SilentlyContinue
+      Add-MpPreference -ExclusionPath 'C:\'
+      if ((Get-MpPreference).ExclusionPath -notcontains 'C:\') { throw 'Defender exclusion for C:\ did not apply' }
+      $s = Get-MpComputerStatus
+      "TamperProtected=$($s.IsTamperProtected) RealTimeProtection=$($s.RealTimeProtectionEnabled)"
   register: defender_state
 
 - name: Show the Defender state
   ansible.builtin.debug:
-    var: defender_state.stdout_lines
+    var: defender_state.output
 
 - name: Wait 30 seconds before sysprep
   ansible.builtin.pause:
