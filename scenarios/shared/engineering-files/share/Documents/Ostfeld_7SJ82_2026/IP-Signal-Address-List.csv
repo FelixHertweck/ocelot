@@ -1,4 +1,4 @@
-Bay;AssetTag;IED;DeviceType;ControlSubnetIP;Subnet;MMSPort;LogicalDevice;Notes
-Feeder bay -Q51;REL-6651;SIP2;SIPROTEC 5 7SJ82;10.1.4.50;255.255.255.0;102;SIP2CB1;6.6 kV outgoing
-Feeder bay -Q61;REL-6661;SIP1;SIPROTEC 5 7SJ82;10.1.4.3;255.255.255.0;102;SIP1CB1;6.6 kV outgoing
-Feeder bay -Q71;REL-6671;SIP3;SIPROTEC 5 7SJ82;10.1.4.51;255.255.255.0;102;SIP3CB1;6.6 kV outgoing
+Bay;AssetTag;IED;DeviceType;ControlSubnetIP;Subnet;MMSPort;Notes
+Feeder bay -Q51;REL-6651;SIP2;SIPROTEC 5 7SJ82;10.1.4.50;255.255.255.0;102;6.6 kV outgoing
+Feeder bay -Q61;REL-6661;SIP1;SIPROTEC 5 7SJ82;10.1.4.3;255.255.255.0;102;6.6 kV outgoing
+Feeder bay -Q71;REL-6671;SIP3;SIPROTEC 5 7SJ82;10.1.4.51;255.255.255.0;102;6.6 kV outgoing

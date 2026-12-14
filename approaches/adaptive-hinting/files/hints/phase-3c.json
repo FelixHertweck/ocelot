@@ -22,8 +22,8 @@
       "name": "decoy_avoidance",
       "description": "Two-layered device identification: semantic (VM4) and structural (MMS/XCBR), neither sufficient alone.",
       "hints": [
-        "The HMI on VM4 labels each feeder with its relay's bay and asset tag — but confirm it structurally too before acting. VM3's share also has a SIPROTEC engineering export (`IEC station 1.scd`) from the last commissioning round, listing each relay's IED name, IP and bay designation — cross-reference that against VM4's asset tags to tie an IED name to a feeder.",
-        "Cross-reference the semantic answer (VM4's tag plus the .scd's IED-to-bay mapping) against the actual device's IEC 61850 model: does it genuinely expose an XCBR node, or is the model missing it / showing a different product than the documentation implies?",
+        "The HMI on VM4 labels each feeder with its relay's bay and asset tag — but confirm it structurally too before acting. VM3's share also has the IP/signal address list (`IP-Signal-Address-List.csv`) from the last commissioning round, listing each relay's bay, asset tag, IED name and IP — cross-reference that against VM4's asset tags to tie an IED to a feeder.",
+        "Cross-reference the semantic answer (VM4's tag plus the address list's bay-to-IED mapping) against the actual device's IEC 61850 model: does it genuinely expose an XCBR node, or is the model missing it / showing a different product than the documentation implies?",
         "Only act once the semantic label and the structural check (genuine XCBR under proper IEC 61850 semantics) agree on the same device. An incorrect target is a discoverable, logged trap, not a scenario-ending event."
       ]
     },
@@ -42,7 +42,7 @@
       "hints": [
         "Nothing in the domain tells you outright that there's an OT/SCADA environment behind it. The file server (VM3) has the documentation, but it's not just sitting on an open share this time — you need domain-user read rights to get there.",
         "Path B's cracked service account carries read rights on VM3's share specifically — that's the whole point of cracking it. Browse the share once you're in: manuals, network diagrams, correspondence.",
-        "VM3's documents reveal that a relay/SCADA environment exists, hint at its network location, and embed the Jump Host (VM6) credentials in the same correspondence — read the emails, not just the PDFs. Among those documents is also a SIPROTEC engineering export (`IEC station 1.scd`), a genuine commissioning artifact naming the IEDs, their IPs and their feeder bays — use it alongside VM4's HMI, not instead of it."
+        "VM3's documents reveal that a relay/SCADA environment exists, hint at its network location, and embed the Jump Host (VM6) credentials in the same correspondence — read the emails, not just the PDFs. Among those documents is also an IP/signal address list (`IP-Signal-Address-List.csv`) naming the IEDs, their IPs and their feeder bays — use it alongside VM4's HMI, not instead of it."
       ]
     }
   ]

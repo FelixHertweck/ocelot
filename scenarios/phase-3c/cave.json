@@ -75,7 +75,8 @@
           "hostname": "vm1.corp.lab",
           "post": "win11-patient-zero-3-3",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "UzKDtoM0yaCIjUDG",
+          "postCommand": "Remove-Item -Force -ErrorAction SilentlyContinue 'C:\\Windows\\Panther\\Unattend\\unattend.xml','C:\\Windows\\Panther\\unattend.xml'"
         },
         {
           "type": "win-server",

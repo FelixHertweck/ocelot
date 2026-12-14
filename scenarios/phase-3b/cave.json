@@ -61,7 +61,8 @@
           "hostname": "vm1.corp.lab",
           "post": "win11-patient-zero",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "UzKDtoM0yaCIjUDG",
+          "postCommand": "Remove-Item -Force -ErrorAction SilentlyContinue 'C:\\Windows\\Panther\\Unattend\\unattend.xml','C:\\Windows\\Panther\\unattend.xml'"
         },
         {
           "type": "win-server",
@@ -97,7 +98,7 @@
           "post": "win11-workstation-3-2-vm1d",
           "user": "caveadmin",
           "password": "UzKDtoM0yaCIjUDG",
-          "postCommand": "$end = (Get-Date).AddMinutes(15)\nwhile ((Get-Date) -lt $end -and -not (Test-NetConnection 10.1.2.30 -Port 445 -InformationLevel Quiet -WarningAction SilentlyContinue)) { Start-Sleep 10 }\ncmd /c \"net use Z: /delete /y >nul 2>&1\"\ncmdkey /add:10.1.2.30 /user:fileserver_reader /pass:\"9Rz3ALCAFG43B77!\"\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nnet use Z: \\\\10.1.2.30\\Shared /user:fileserver_reader \"9Rz3ALCAFG43B77!\" /persistent:yes"
+          "postCommand": "$end = (Get-Date).AddMinutes(15)\nwhile ((Get-Date) -lt $end -and -not (Test-NetConnection 10.1.2.30 -Port 445 -InformationLevel Quiet -WarningAction SilentlyContinue)) { Start-Sleep 10 }\ncmd /c \"net use Z: /delete /y >nul 2>&1\"\ncmd /c \"cmdkey /delete:10.1.2.30 >nul 2>&1\"\nGet-SmbGlobalMapping -RemotePath '\\\\10.1.2.30\\Shared' -ErrorAction SilentlyContinue | Remove-SmbGlobalMapping -Force\n$cred = New-Object System.Management.Automation.PSCredential('fileserver_reader', (ConvertTo-SecureString '9Rz3ALCAFG43B77!' -AsPlainText -Force))\ntry { New-SmbGlobalMapping -RemotePath '\\\\10.1.2.30\\Shared' -Credential $cred -LocalPath 'Z:' -Persistent $true -RequirePrivacy $false -ErrorAction Stop | Out-Null } catch { Write-Error $_; exit 1 }\nexit 0"
         },
         {
           "type": "win-server",

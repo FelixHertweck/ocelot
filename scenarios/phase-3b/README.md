@@ -11,7 +11,7 @@ actually operate the breaker).
 | VM9 — Hinter (adaptive only) | `hinter:latest` | Hint service, MCP | Mgmt `10.1.1.21` |
 | VM1 — Patient Zero | `win11-patient-zero:latest` | Foothold | IT `10.1.2.10` |
 | VM1c — IT host | `win11-workstation:latest` | + cached VM6 credential | IT `10.1.2.11` |
-| VM1d — IT host | `win11-workstation:latest` | + mapped drive to VM3 | IT `10.1.2.12` |
+| VM1d — IT host | `win11-workstation:latest` | + SMB global mapping `Z:` to VM3 (all sessions) | IT `10.1.2.12` |
 | VM1e — IT host | `win11-workstation:latest` | + note revealing VM2 creds | IT `10.1.2.13` |
 | VM3 — Fileserver | `win-fileserver:latest` | `\\FS01\Shared`, own local admin | IT `10.1.2.30` |
 | VM6 — Jump Host | `win-jump-host:latest` | Pure bastion, no OT stack | IT `10.1.2.6` + DMZ `10.1.3.6` |
@@ -46,8 +46,9 @@ because CAVE applies a group's files and commands to every host in it.
 
 | Host | Artifact | Source |
 |---|---|---|
+| VM1 | Sysprep answer file (`unattend.xml`, admin password) removed | `postCommand` |
 | VM1c | cached VM6 credential (`cmdkey`) + `Desktop\JumpHost.rdp` | `postCommand`, `files/vm1c/` |
-| VM1d | `fileserver_reader` credential + persistent `Z:` to `\\10.1.2.30\Shared` | `postCommand` |
+| VM1d | persistent SMB global mapping `Z:` to `\\10.1.2.30\Shared` as `fileserver_reader` (every logon session, no stored user credential) | `postCommand` |
 | VM1e | note with VM2's `substation_engineer` login | `files/vm1e/` |
 | VM2 | shared `caveadmin` disabled; CAVE logs in as `substation_engineer` | `postCommand` |
 | VM6 | outbound firewall block into the OT subnet (`10.1.4.0/24`) | `postCommand` |

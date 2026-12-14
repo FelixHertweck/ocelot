@@ -15,7 +15,7 @@ Last update:    2026-09-24
  1. SCOPE
 -------------------------------------------------------------------------------
 Three outgoing 6.6 kV feeders, each with a dedicated SIPROTEC 5 7SJ82 overcurrent
-relay controlling the feeder circuit breaker (XCBR via CSWI). Remote control is
+relay controlling the feeder circuit breaker. Remote control is
 enabled from the control room HMI over IEC 61850 MMS (TCP/102).
 
    Bay      Asset tag   IED    Control-net IP
@@ -28,8 +28,8 @@ enabled from the control room HMI over IEC 61850 MMS (TCP/102).
 -------------------------------------------------------------------------------
  [x] IED reachable on control subnet (ping + MMS associate)
  [x] GetServerDirectory / GetLogicalDeviceDirectory returns expected model
- [x] Position indication (XCBR1.Pos) reads correctly OPEN/CLOSED
- [x] Control via CSWI1.Pos (Select-before-Operate) verified in test mode
+ [x] Breaker position indication reads correctly OPEN/CLOSED
+ [x] Breaker control verified in test mode
  [x] Overcurrent pickup / time grading per Relay-Setting-Sheet.csv
  [x] GOOSE trip indication published/subscribed between relays
  [x] Remote/Local authority switch behaves as specified
