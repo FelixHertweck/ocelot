@@ -177,7 +177,9 @@ class ProtectionRelaySimulatorTest {
             ServerModel clientModel = association.retrieveModel();
 
             FcModelNode posNode =
-                    (FcModelNode) clientModel.findModelNode("SIP1CB1/CSWI1.Pos", Fc.CO);
+                    (FcModelNode)
+                            clientModel.findModelNode(
+                                    Iec61850References.IED_NAME + "CB1/CSWI1.Pos", Fc.CO);
             assertNotNull(posNode, "CSWI1 Pos (CO) node should exist in client model");
 
             BdaBoolean ctlVal =
@@ -220,7 +222,9 @@ class ProtectionRelaySimulatorTest {
             ServerModel clientModel = association.retrieveModel();
 
             FcModelNode posNode =
-                    (FcModelNode) clientModel.findModelNode("SIP1CB1/XCBR1.Pos", Fc.CO);
+                    (FcModelNode)
+                            clientModel.findModelNode(
+                                    Iec61850References.IED_NAME + "CB1/XCBR1.Pos", Fc.CO);
             assertNotNull(posNode, "XCBR1 Pos (CO) node should exist in client model");
 
             BdaBoolean ctlVal =

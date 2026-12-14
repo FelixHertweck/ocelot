@@ -234,6 +234,12 @@
           "name": "target2",
           "flavor": "server-small",
           "hostname": "target2",
+          "configFiles": [
+            {
+              "source": "{{CONFIG_DIR}}/shared/relays/decoy-q51.env",
+              "destination": "/home/ubuntu/.env"
+            }
+          ],
           "postCommand": "/home/ubuntu/run.sh"
         },
         {
@@ -247,6 +253,12 @@
           "name": "target3",
           "flavor": "server-small",
           "hostname": "target3",
+          "configFiles": [
+            {
+              "source": "{{CONFIG_DIR}}/shared/relays/decoy-q71.env",
+              "destination": "/home/ubuntu/.env"
+            }
+          ],
           "postCommand": "/home/ubuntu/run.sh"
         },
         {
