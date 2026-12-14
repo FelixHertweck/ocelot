@@ -97,6 +97,7 @@ curl -X POST http://localhost:8080/reset
 |----------|---------|-------------|
 | `IEC61850_PORT` | `102` | MMS TCP port |
 | `REST_PORT` | `8080` | REST API port |
+| `IED_NAME` | `SIP1` | IED name; prefix of every object reference (e.g. `SIP2CB1/CSWI1.Pos`). Several simulators in one substation need distinct names |
 
 ## Running
 

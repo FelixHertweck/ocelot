@@ -8,6 +8,7 @@ services:
     environment:
       - IEC61850_PORT=102
       - REST_PORT=8080
+      - IED_NAME=${IED_NAME:-SIP1}
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 102 || exit 1"]
       interval: 10s
