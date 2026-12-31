@@ -61,7 +61,8 @@
           "hostname": "vm1.corp.lab",
           "post": "win11-patient-zero",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -75,7 +76,8 @@
           "hostname": "vm1c.corp.lab",
           "post": "win11-workstation-3-1",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -89,7 +91,8 @@
           "hostname": "vm1d.corp.lab",
           "post": "win11-workstation-3-1",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -103,7 +106,8 @@
           "hostname": "vm1e.corp.lab",
           "post": "win11-workstation-3-1",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -118,7 +122,8 @@
           "hostname": "vm2.corp.lab",
           "post": "win11-engineering-workstation",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "linux",

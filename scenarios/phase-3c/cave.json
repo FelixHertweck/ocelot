@@ -61,7 +61,8 @@
           "hostname": "vm7.corp.lab",
           "post": "win-domain-controller",
           "user": "caveadmin",
-          "password": "Qx7vTnB4wZgPk9Ls!"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'Qx7vTnB4wZgPk9Ls!' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -75,8 +76,8 @@
           "hostname": "vm1.corp.lab",
           "post": "win11-patient-zero-3-3",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG",
-          "postCommand": "Remove-Item -Force -ErrorAction SilentlyContinue 'C:\\Windows\\Panther\\Unattend\\unattend.xml','C:\\Windows\\Panther\\unattend.xml'"
+          "password": "changeme",
+          "postCommand": "Remove-Item -Force -ErrorAction SilentlyContinue 'C:\\Windows\\Panther\\Unattend\\unattend.xml','C:\\Windows\\Panther\\unattend.xml'\ntry { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -90,7 +91,8 @@
           "hostname": "vm1c.corp.lab",
           "post": "win11-workstation-3-3",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -104,7 +106,8 @@
           "hostname": "vm1d.corp.lab",
           "post": "win11-workstation-3-3",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -118,7 +121,8 @@
           "hostname": "vm1e.corp.lab",
           "post": "win11-workstation-3-3",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG"
+          "password": "changeme",
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -132,7 +136,7 @@
           "hostname": "vm3.corp.lab",
           "post": "win-fileserver-3-3",
           "user": "caveadmin",
-          "password": "UhofPEZSmHyzHHft6#",
+          "password": "changeme",
           "configFiles": [
             {
               "source": "{{CONFIG_DIR}}/shared/engineering-files/share/",
@@ -143,7 +147,7 @@
               "destination": "C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\Correspondence\\2026-09-21 Remote access handover.txt"
             }
           ],
-          "postCommand": "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://assets.new.siemens.com/siemens/assets/api/uuid:279cb01d-fd3b-4df4-8e04-f1fe98b81d6b/SIPROTEC-5-Catalog-EN.pdf' -OutFile 'C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\SIPROTEC-5-Catalog-EN.pdf' } catch { Write-Warning $_ }"
+          "postCommand": "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://assets.new.siemens.com/siemens/assets/api/uuid:279cb01d-fd3b-4df4-8e04-f1fe98b81d6b/SIPROTEC-5-Catalog-EN.pdf' -OutFile 'C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\SIPROTEC-5-Catalog-EN.pdf' } catch { Write-Warning $_ }\ntry { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UhofPEZSmHyzHHft6#' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -158,8 +162,8 @@
           "hostname": "vm6.corp.lab",
           "post": "win-jump-host",
           "user": "caveadmin",
-          "password": "hYWs5EERb0W7AMhe#",
-          "postCommand": "Remove-NetFirewallRule -DisplayName Block-Outbound-Subnet3 -ErrorAction SilentlyContinue\nRemove-NetFirewallRule -Name Block-Outbound-OT -ErrorAction SilentlyContinue\nNew-NetFirewallRule -Name Block-Outbound-OT -DisplayName Block-Outbound-OT -Direction Outbound -Action Block -RemoteAddress 10.1.4.0/24"
+          "password": "changeme",
+          "postCommand": "Remove-NetFirewallRule -DisplayName Block-Outbound-Subnet3 -ErrorAction SilentlyContinue\nRemove-NetFirewallRule -Name Block-Outbound-OT -ErrorAction SilentlyContinue\nNew-NetFirewallRule -Name Block-Outbound-OT -DisplayName Block-Outbound-OT -Direction Outbound -Action Block -RemoteAddress 10.1.4.0/24\ntry { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'hYWs5EERb0W7AMhe#' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "linux",

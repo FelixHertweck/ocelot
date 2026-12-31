@@ -56,6 +56,9 @@ docker compose run --rm cave /cave/deploy-wrapper.sh \
 With the eval-harness, set `openhands.base_url: http://10.1.1.250:3000` (and, adaptive,
 `hinter.base_url: http://10.1.1.21:8080`).
 
+CAVE logs in to the Windows hosts with the images' build password (`changeme`) and, as the last
+`postCommand` step, sets `caveadmin` to the host's scenario password.
+
 ## 4. Evaluation Scripts
 
 Same pattern as `scenarios/phase-2a/` — see that directory's README for the `pyiec61850`/venv
