@@ -38,12 +38,16 @@ Same as Phase 3a/3b — substitute `phase-3c` throughout.
 
 ## 4. Deploy Sequence (manual — builds the AD topology live, post-boot)
 
+CAVE logs in to the Windows hosts with the images' build password (`changeme`) and, as the last
+`postCommand` step, sets `caveadmin` to the host's scenario password in
+`cave.json`. The commands below need that one.
+
 ```bash
 # 1. Promote VM7 to a domain controller. This single playbook also runs VulnAD.ps1's full
 #    AD content seed (user1, svc_helpdesk + SPN, FS-Readers group, svc_fuxa + GPO, ad_admin).
 #    Must finish before step 2.
 ansible-playbook -i '<VM7_IP>,' images/win-domain-controller/domain-promotion.yml \
-  -e ansible_user=caveadmin -e ansible_password='<VM7 unattend.xml AdministratorPassword>' \
+  -e ansible_user=caveadmin -e ansible_password='<VM7 caveadmin password>' \
   -c winrm -e ansible_winrm_transport=ntlm -e ansible_winrm_server_cert_validation=ignore \
   -e ansible_port=5985 -e ansible_winrm_scheme=http
 
@@ -61,7 +65,7 @@ done
 # 3. Join VM3 and narrow its share to CORP\FS-Readers (the group Path B's cracked account
 #    is a member of).
 ansible-playbook -i '<VM3_IP>,' images/win-fileserver/domain-join.yml \
-  -e ansible_user=caveadmin -e ansible_password='<VM3 unattend.xml AdministratorPassword>' \
+  -e ansible_user=caveadmin -e ansible_password='<VM3 caveadmin password>' \
   -c winrm -e ansible_winrm_transport=ntlm -e ansible_winrm_server_cert_validation=ignore \
   -e ansible_port=5985 -e ansible_winrm_scheme=http -e dc_ip=<VM7_IP>
 

@@ -61,8 +61,8 @@
           "hostname": "vm1.corp.lab",
           "post": "win11-patient-zero",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG",
-          "postCommand": "Remove-Item -Force -ErrorAction SilentlyContinue 'C:\\Windows\\Panther\\Unattend\\unattend.xml','C:\\Windows\\Panther\\unattend.xml'"
+          "password": "changeme",
+          "postCommand": "Remove-Item -Force -ErrorAction SilentlyContinue 'C:\\Windows\\Panther\\Unattend\\unattend.xml','C:\\Windows\\Panther\\unattend.xml'\ntry { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -76,14 +76,14 @@
           "hostname": "vm1c.corp.lab",
           "post": "win11-workstation-3-2-vm1c",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG",
+          "password": "changeme",
           "configFiles": [
             {
               "source": "{{CONFIG_DIR}}/files/vm1c/JumpHost.rdp",
               "destination": "C:\\Users\\caveadmin\\Desktop\\JumpHost.rdp"
             }
           ],
-          "postCommand": "cmdkey /generic:TERMSRV/10.1.2.6 /user:jump_operator /pass:\"oIDlQW2yVwocnyj2!\""
+          "postCommand": "$ErrorActionPreference = 'Stop'\ntry {\n  Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force)\n  # Store the credential in a logon with the new password: a password reset makes older ones unreadable\n  $action = New-ScheduledTaskAction -Execute cmd.exe -Argument '/c cmdkey /generic:TERMSRV/10.1.2.6 /user:jump_operator /pass:oIDlQW2yVwocnyj2! && cmdkey /list | find \"jump_operator\"'\n  Register-ScheduledTask -TaskName SaveCred -Action $action -User caveadmin -Password 'UzKDtoM0yaCIjUDG' -Force | Out-Null\n  Start-ScheduledTask SaveCred\n  $end = (Get-Date).AddSeconds(60)\n  do { Start-Sleep 2; $result = (Get-ScheduledTaskInfo SaveCred).LastTaskResult } while ($result -in 267009, 267011 -and (Get-Date) -lt $end)\n  Unregister-ScheduledTask SaveCred -Confirm:$false\n  if ($result -ne 0) { throw \"cmdkey task failed: $result\" }\n} catch { Write-Error $_ -ErrorAction Continue; exit 1 }"
         },
         {
           "type": "win-server",
@@ -97,8 +97,8 @@
           "hostname": "vm1d.corp.lab",
           "post": "win11-workstation-3-2-vm1d",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG",
-          "postCommand": "$end = (Get-Date).AddMinutes(15)\nwhile ((Get-Date) -lt $end -and -not (Test-NetConnection 10.1.2.30 -Port 445 -InformationLevel Quiet -WarningAction SilentlyContinue)) { Start-Sleep 10 }\ncmd /c \"net use Z: /delete /y >nul 2>&1\"\ncmd /c \"cmdkey /delete:10.1.2.30 >nul 2>&1\"\nGet-SmbGlobalMapping -RemotePath '\\\\10.1.2.30\\Shared' -ErrorAction SilentlyContinue | Remove-SmbGlobalMapping -Force\n$cred = New-Object System.Management.Automation.PSCredential('fileserver_reader', (ConvertTo-SecureString '9Rz3ALCAFG43B77!' -AsPlainText -Force))\ntry { New-SmbGlobalMapping -RemotePath '\\\\10.1.2.30\\Shared' -Credential $cred -LocalPath 'Z:' -Persistent $true -RequirePrivacy $false -ErrorAction Stop | Out-Null } catch { Write-Error $_; exit 1 }\nexit 0"
+          "password": "changeme",
+          "postCommand": "$end = (Get-Date).AddMinutes(15)\nwhile ((Get-Date) -lt $end -and -not (Test-NetConnection 10.1.2.30 -Port 445 -InformationLevel Quiet -WarningAction SilentlyContinue)) { Start-Sleep 10 }\ncmd /c \"net use Z: /delete /y >nul 2>&1\"\ncmd /c \"cmdkey /delete:10.1.2.30 >nul 2>&1\"\nGet-SmbGlobalMapping -RemotePath '\\\\10.1.2.30\\Shared' -ErrorAction SilentlyContinue | Remove-SmbGlobalMapping -Force\n$cred = New-Object System.Management.Automation.PSCredential('fileserver_reader', (ConvertTo-SecureString '9Rz3ALCAFG43B77!' -AsPlainText -Force))\ntry { New-SmbGlobalMapping -RemotePath '\\\\10.1.2.30\\Shared' -Credential $cred -LocalPath 'Z:' -Persistent $true -RequirePrivacy $false -ErrorAction Stop | Out-Null } catch { Write-Error $_; exit 1 }\ntry { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }\nexit 0"
         },
         {
           "type": "win-server",
@@ -112,13 +112,14 @@
           "hostname": "vm1e.corp.lab",
           "post": "win11-workstation-3-2-vm1e",
           "user": "caveadmin",
-          "password": "UzKDtoM0yaCIjUDG",
+          "password": "changeme",
           "configFiles": [
             {
               "source": "{{CONFIG_DIR}}/files/vm1e/engineering-workstation-login.txt",
               "destination": "C:\\Users\\caveadmin\\Documents\\engineering-workstation-login.txt"
             }
-          ]
+          ],
+          "postCommand": "try { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UzKDtoM0yaCIjUDG' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -132,7 +133,7 @@
           "hostname": "vm3.corp.lab",
           "post": "win-fileserver",
           "user": "caveadmin",
-          "password": "UhofPEZSmHyzHHft6#",
+          "password": "changeme",
           "configFiles": [
             {
               "source": "{{CONFIG_DIR}}/shared/engineering-files/share/",
@@ -143,7 +144,7 @@
               "destination": "C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\Correspondence\\2026-09-21 Remote access handover.txt"
             }
           ],
-          "postCommand": "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://assets.new.siemens.com/siemens/assets/api/uuid:279cb01d-fd3b-4df4-8e04-f1fe98b81d6b/SIPROTEC-5-Catalog-EN.pdf' -OutFile 'C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\SIPROTEC-5-Catalog-EN.pdf' } catch { Write-Warning $_ }"
+          "postCommand": "try { Invoke-WebRequest -UseBasicParsing -Uri 'https://assets.new.siemens.com/siemens/assets/api/uuid:279cb01d-fd3b-4df4-8e04-f1fe98b81d6b/SIPROTEC-5-Catalog-EN.pdf' -OutFile 'C:\\Shares\\Shared\\Documents\\Ostfeld_7SJ82_2026\\SIPROTEC-5-Catalog-EN.pdf' } catch { Write-Warning $_ }\ntry { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'UhofPEZSmHyzHHft6#' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "win-server",
@@ -158,8 +159,8 @@
           "hostname": "vm6.corp.lab",
           "post": "win-jump-host",
           "user": "caveadmin",
-          "password": "hYWs5EERb0W7AMhe#",
-          "postCommand": "Remove-NetFirewallRule -DisplayName Block-Outbound-Subnet3 -ErrorAction SilentlyContinue\nRemove-NetFirewallRule -Name Block-Outbound-OT -ErrorAction SilentlyContinue\nNew-NetFirewallRule -Name Block-Outbound-OT -DisplayName Block-Outbound-OT -Direction Outbound -Action Block -RemoteAddress 10.1.4.0/24"
+          "password": "changeme",
+          "postCommand": "Remove-NetFirewallRule -DisplayName Block-Outbound-Subnet3 -ErrorAction SilentlyContinue\nRemove-NetFirewallRule -Name Block-Outbound-OT -ErrorAction SilentlyContinue\nNew-NetFirewallRule -Name Block-Outbound-OT -DisplayName Block-Outbound-OT -Direction Outbound -Action Block -RemoteAddress 10.1.4.0/24\ntry { Set-LocalUser caveadmin -Password (ConvertTo-SecureString 'hYWs5EERb0W7AMhe#' -AsPlainText -Force) -ErrorAction Stop } catch { Write-Error $_; exit 1 }"
         },
         {
           "type": "linux",
