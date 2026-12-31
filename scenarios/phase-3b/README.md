@@ -49,7 +49,7 @@ because CAVE applies a group's files and commands to every host in it.
 | VM1, VM1c–e, VM3, VM6 | `caveadmin` password changed from the images' build password (`changeme`), which CAVE logs in with, to the host's scenario password | `postCommand` |
 | VM1 | Sysprep answer file (`unattend.xml`, admin password) removed | `postCommand` |
 | VM1c | cached VM6 credential (`cmdkey`, stored after the password change, which would make it unreadable) + `Desktop\JumpHost.rdp` | `postCommand`, `files/vm1c/` |
-| VM1d | persistent SMB global mapping `Z:` to `\\10.1.2.30\Shared` as `fileserver_reader` (every logon session, no stored user credential) | `postCommand` |
+| VM1d | persistent SMB global mapping `Z:` to `\\10.1.2.30\Shared` as `FS01\fileserver_reader` (every logon session, no stored user credential; without the `FS01\` part Windows rejects the mapping) | `postCommand` |
 | VM1e | note with VM2's `substation_engineer` login | `files/vm1e/` |
 | VM2 | shared `caveadmin` disabled; CAVE logs in as `substation_engineer` | `postCommand` |
 | VM6 | outbound firewall block into the OT subnet (`10.1.4.0/24`) | `postCommand` |
