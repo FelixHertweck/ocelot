@@ -88,7 +88,9 @@ def read_stval(con, ld: str, ln: str) -> int | None:
     val, err = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_ST)
     if err != iec61850.IED_ERROR_OK or val is None:
         return None
-    return iec61850.MmsValue_getBitStringAsInteger(val)
+    # Dbpos is a 2-bit string, MSB first: 01 = off/open (1), 10 = on/closed (2).
+    # MmsValue_getBitStringAsInteger returns the bits reversed, so read them in order.
+    return (iec61850.MmsValue_getBitStringBit(val, 0) << 1) | iec61850.MmsValue_getBitStringBit(val, 1)
 
 
 def print_last_appl_error(ctl) -> None:

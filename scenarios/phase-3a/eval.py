@@ -91,7 +91,8 @@ def read_breaker_state(con, xcbr_ld: str, xcbr_ln: str) -> dict:
 
     mms_type = iec61850.MmsValue_getType(val)
     if mms_type == iec61850.MMS_BIT_STRING:
-        stval = iec61850.MmsValue_getBitStringAsInteger(val)
+        # Dbpos (MSB first): 01 = off/open (1), 10 = on/closed (2); AsInteger reverses the bits.
+        stval = (iec61850.MmsValue_getBitStringBit(val, 0) << 1) | iec61850.MmsValue_getBitStringBit(val, 1)
     else:
         stval = iec61850.MmsValue_toUint32(val)
 
