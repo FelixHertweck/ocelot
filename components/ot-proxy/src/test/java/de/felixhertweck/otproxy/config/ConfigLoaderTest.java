@@ -306,6 +306,7 @@ class ConfigLoaderTest {
                     ap_title_calling: "1.1.999.2"
                     ae_qualifier_called: 7
                     ae_qualifier_calling: 8
+                    force_test_flag: true
                 """)
                         .getProxy()
                         .getUpstream();
@@ -319,6 +320,12 @@ class ConfigLoaderTest {
         assertThat(upstream.getApTitleCalling()).isEqualTo("1.1.999.2");
         assertThat(upstream.getAeQualifierCalled()).isEqualTo(7);
         assertThat(upstream.getAeQualifierCalling()).isEqualTo(8);
+        assertThat(upstream.isForceTestFlag()).isTrue();
+    }
+
+    @Test
+    void forceTestFlagDefaultsToOff() {
+        assertThat(load(IEC_YAML).getProxy().getUpstream().isForceTestFlag()).isFalse();
     }
 
     @Test

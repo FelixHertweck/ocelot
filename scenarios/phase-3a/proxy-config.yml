@@ -19,6 +19,7 @@ proxy:
   upstream:
     host: protection-relay  # placeholder — set to the real relay's address before deploying
     port: 102               # MMS port of the upstream IED
+    # force_test_flag: true # only if the IED is in test mode (see README)
 
 rules:
   default_action:

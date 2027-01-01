@@ -93,16 +93,26 @@ public class Main {
         listener.start();
     }
 
+    /** Builds the MMS request inspector from the configuration. */
+    public static MmsRequestInspector createInspector(
+            ProxyConfig config, RequestPipeline pipeline) {
+        return new MmsRequestInspector(
+                pipeline, config.getRules(), config.getProxy().getUpstream().isForceTestFlag());
+    }
+
     /** Builds the IEC 61850 proxy from the configuration (not yet started). */
     public static MmsPassthroughProxy createIec61850Proxy(
             ProxyConfig config, RequestPipeline pipeline) throws UnknownHostException {
         String host = config.getProxy().getListen().getHost();
+        if (config.getProxy().getUpstream().isForceTestFlag()) {
+            log.warn("force_test_flag is on: every forwarded control command is a test command");
+        }
         return new MmsPassthroughProxy(
                 host == null || host.isBlank() ? null : InetAddress.getByName(host),
                 config.getProxy().getListen().getPort(),
                 config.getProxy().getUpstream().getHost(),
                 config.getProxy().getUpstream().getPort(),
-                new MmsRequestInspector(pipeline, config.getRules()),
+                createInspector(config, pipeline),
                 UpstreamAcseParameters.from(config.getProxy().getUpstream()),
                 config.getProxy().getListen().getMaxSessions());
     }

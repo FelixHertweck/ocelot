@@ -15,6 +15,7 @@ import com.beanit.asn1bean.ber.ReverseByteArrayOutputStream;
 import com.beanit.asn1bean.ber.types.BerBitString;
 import com.beanit.asn1bean.ber.types.BerInteger;
 import com.beanit.asn1bean.ber.types.string.BerVisibleString;
+import com.beanit.iec61850bean.internal.BerBoolean;
 import com.beanit.iec61850bean.internal.mms.asn1.AccessResult;
 import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedErrorPDU;
 import com.beanit.iec61850bean.internal.mms.asn1.ConfirmedRequestPDU;
@@ -380,6 +381,47 @@ public final class MmsCodec {
                 values.size(),
                 values,
                 encoded);
+    }
+
+    /**
+     * Re-encodes a write request with the {@code Test} member of the given control structures set.
+     * {@code Test} is found by position from the end, as {@code operTm} is optional: Oper and SBOw
+     * end in {@code Test, Check}, Cancel ends in {@code Test}.
+     *
+     * @param encoded {@link ConfirmedRequest#encoded()} of a write request
+     * @param controlItems indices of the data elements that are Oper, SBOw or Cancel structures
+     * @return the request to forward, or empty if one of the items has no {@code Test} member there
+     */
+    static Optional<byte[]> withTestFlag(byte[] encoded, List<Integer> controlItems) {
+        MMSpdu pdu = new MMSpdu();
+        try {
+            pdu.decode(new ByteArrayInputStream(encoded));
+        } catch (IOException e) {
+            throw new IllegalStateException("re-encoded MMS PDU does not decode", e);
+        }
+        List<Data> data =
+                pdu.getConfirmedRequestPDU().getService().getWrite().getListOfData().getData();
+        for (int item : controlItems) {
+            Data test = item < data.size() ? testMember(data.get(item)) : null;
+            if (test == null) {
+                return Optional.empty();
+            }
+            test.setBool(new BerBoolean(true));
+        }
+        return Optional.of(encodeUnchecked(pdu));
+    }
+
+    private static Data testMember(Data control) {
+        if (control.getStructure() == null) {
+            return null;
+        }
+        List<Data> members = control.getStructure().getData();
+        int index = members.size() - 1;
+        if (index > 0 && members.get(index).getBitString() != null) {
+            index--; // Check
+        }
+        // Index 0 is ctlVal, which must never be taken for Test.
+        return index > 0 && members.get(index).getBool() != null ? members.get(index) : null;
     }
 
     private static Variable dataSet(VariableAccessSpecification spec) {
