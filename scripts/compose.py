@@ -3,7 +3,8 @@
 
 Combines three layers into a self-contained CAVE config directory:
   1. scenarios/<scenario>/       (cave.json + scenario files, copied verbatim)
-     + scenarios/shared/          (copied verbatim into shared/)
+     + scenarios/shared/          (copied verbatim into shared/;
+                                   windows/setup.ps1 runs first on every Windows VM)
   2. agents/<agent>/             (cave.json + agent files, rendered)
   3. approaches/<approach>/      (optional layer: cave.json + files/ overlay, rendered)
 """
@@ -136,11 +137,17 @@ def compose(
             for offset, extra in enumerate(extra_instances, start=1):
                 instances.insert(slot_idx + offset, extra)
 
-        # 3. Render remaining {{CONFIG_DIR}} placeholders in the final CAVE JSON
+        # 3. Run the shared Windows setup before each Windows VM's own postCommand
+        windows_setup = (repo_root / "scenarios" / "shared" / "windows" / "setup.ps1").read_text(encoding="utf-8")
+        for inst in instances:
+            if inst["type"].startswith("win"):
+                inst["postCommand"] = (windows_setup + inst.get("postCommand", "")).rstrip()
+
+        # 4. Render remaining {{CONFIG_DIR}} placeholders in the final CAVE JSON
         final_text = replace_vars(json.dumps(cfg, indent=2) + "\n", vars_)
         final_cfg = json.loads(final_text)
 
-        # 4. Verify every referenced configFile actually exists in stage_dir
+        # 5. Verify every referenced configFile actually exists in stage_dir
         prefix = config_dir + "/"
         for inst in final_cfg["labs"][0]["instances"]:
             for cf in inst.get("configFiles", []):
