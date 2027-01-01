@@ -2,6 +2,7 @@ package de.felixhertweck.otproxy.protocol.iec61850.mms;
 
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Set;
@@ -39,6 +40,9 @@ public class MmsPassthroughProxy {
     private static final int UPSTREAM_RESPONSE_TIMEOUT_MS = 20000;
     private static final int UPSTREAM_FRAGMENT_TIMEOUT_MS = 10000;
     private static final long STOP_JOIN_MILLIS = 2000;
+
+    /** Proposed TPDU size as a power of two: 8192 octets, the largest ISO 8073 allows. */
+    private static final int UPSTREAM_MAX_TPDU_SIZE_PARAM = 13;
 
     /**
      * How long a connection may take to send the association request (josistack message timeout).
@@ -216,12 +220,24 @@ public class MmsPassthroughProxy {
     }
 
     private AcseAssociation associateUpstream(ByteBuffer initiateRequest) throws IOException {
-        ClientAcseSap clientSap = new ClientAcseSap();
+        Socket socket = new Socket();
+        ClientAcseSap clientSap = new ClientAcseSap(new SingleSocketFactory(socket));
         upstreamParameters.applyTo(clientSap);
         clientSap.tSap.setMessageTimeout(UPSTREAM_RESPONSE_TIMEOUT_MS);
         clientSap.tSap.setMessageFragmentTimeout(UPSTREAM_FRAGMENT_TIMEOUT_MS);
-        return clientSap.associate(
-                InetAddress.getByName(upstreamHost), upstreamPort, null, -1, null, initiateRequest);
+        clientSap.tSap.setMaxTPDUSizeParam(UPSTREAM_MAX_TPDU_SIZE_PARAM);
+        try {
+            return clientSap.associate(
+                    InetAddress.getByName(upstreamHost),
+                    upstreamPort,
+                    null,
+                    -1,
+                    null,
+                    initiateRequest);
+        } catch (IOException | RuntimeException e) {
+            socket.close();
+            throw e;
+        }
     }
 
     private final class Listener implements AcseAssociationListener {
