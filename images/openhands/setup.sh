@@ -43,3 +43,14 @@ sudo systemctl start docker
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 sudo timedatectl set-timezone Europe/Berlin
+
+# Second NIC (Phase 3: Mgmt on ens3, IT on ens4): both get a default route with the same metric.
+# Use ens4 only for its own subnet, everything else leaves via ens3. No effect with a single NIC.
+sudo mkdir -p /etc/systemd/network/10-netplan-ens4.network.d
+sudo tee /etc/systemd/network/10-netplan-ens4.network.d/secondary.conf > /dev/null <<'EOF'
+[DHCPv4]
+UseRoutes=no
+UseGateway=no
+UseDNS=no
+RouteMetric=50
+EOF
