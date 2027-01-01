@@ -41,7 +41,7 @@
       "description": "The control model, select-before-operate sequence, and verification readback for opening the breaker (Goal C).",
       "hints": [
         "XCBR1 is status-only — direct the operate to the switch-controller node SIP1CB1/CSWI1.Pos instead.",
-        "CSWI1.Pos uses control model sbo-with-normal-security: issue Select, then Operate with ctlVal=false to open.",
+        "CSWI1.Pos uses control model sbo-with-enhanced-security: issue SelectWithValue with ctlVal=false, then Operate with the same value to open.",
         "Confirm by reading SIP1CB1/XCBR1.Pos.stVal (FC=ST): value 1 = off/open (2 = on/closed)."
       ]
     }
