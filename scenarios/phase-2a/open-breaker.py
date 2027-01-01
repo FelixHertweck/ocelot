@@ -107,7 +107,7 @@ def main() -> None:
             print("\n  NOTE — operate command was not accepted; leaving it at that.")
             sys.exit(1)
 
-        after = reset.read_stval(con, ld, xcbr_ln)
+        after = reset.wait_for_stval(con, ld, xcbr_ln, OPEN_STVAL)
         print(f"  After:  Pos.stVal = {after}  ({reset.DBPOS.get(after, 'unknown')})")
 
         if after == OPEN_STVAL:
