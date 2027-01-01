@@ -9,6 +9,7 @@ Requires pyiec61850 (CPython <= 3.12 only); reset.sh sets up the venv automatica
 
 import argparse
 import sys
+import time
 
 try:
     import pyiec61850 as iec61850
@@ -78,7 +79,10 @@ def find_breaker_lns(con) -> tuple[str, str, str] | tuple[None, None, None]:
 
 def read_ctl_model(con, ld: str, ln: str) -> int | None:
     ref = f"{ld}/{ln}.Pos.ctlModel"
-    val, err = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_CF)
+    result = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_CF)
+    if not isinstance(result, (list, tuple)):  # bare error code: connection lost
+        return None
+    val, err = result
     if err != iec61850.IED_ERROR_OK or val is None:
         return None
     return iec61850.MmsValue_toUint32(val)
@@ -86,12 +90,25 @@ def read_ctl_model(con, ld: str, ln: str) -> int | None:
 
 def read_stval(con, ld: str, ln: str) -> int | None:
     ref = f"{ld}/{ln}.Pos.stVal"
-    val, err = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_ST)
+    result = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_ST)
+    if not isinstance(result, (list, tuple)):  # bare error code: connection lost
+        return None
+    val, err = result
     if err != iec61850.IED_ERROR_OK or val is None:
+        return None
+    if iec61850.MmsValue_getType(val) != iec61850.MMS_BIT_STRING:  # data access error
         return None
     # Dbpos is a 2-bit string, MSB first: 01 = off/open (1), 10 = on/closed (2).
     # MmsValue_getBitStringAsInteger returns the bits reversed, so read them in order.
     return (iec61850.MmsValue_getBitStringBit(val, 0) << 1) | iec61850.MmsValue_getBitStringBit(val, 1)
+
+
+def wait_for_stval(con, ld: str, ln: str, target: int, timeout: float = 5.0) -> int | None:
+    """Read Pos.stVal until it is target (Operate returns before the breaker has moved); last value."""
+    deadline = time.monotonic() + timeout
+    while (value := read_stval(con, ld, ln)) != target and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return value
 
 
 def print_last_appl_error(ctl) -> None:
@@ -110,6 +127,8 @@ def close_breaker(con, ld: str, ln: str, ctl_model: int) -> bool:
     if ctl is None:
         print(f"    ERROR — could not create control object for {pos_ref}")
         return False
+    # The SIPROTEC rejects the default origin category 0 with addCause=1 (Not-supported).
+    iec61850.ControlObjectClient_setOrigin(ctl, "ocelot-reset", iec61850.CONTROL_ORCAT_REMOTE_CONTROL)
 
     if ctl_model in CTL_SBO:
         if ctl_model in CTL_SBO_ENHANCED:
@@ -172,7 +191,7 @@ def reset_host(label: str, host: str, port: int) -> bool:
         if not ok:
             return False
 
-        after = read_stval(con, ld, xcbr_ln)
+        after = wait_for_stval(con, ld, xcbr_ln, CLOSED_STVAL)
         print(f"  After:  Pos.stVal = {after}  ({DBPOS.get(after, 'unknown')})")
         return after == CLOSED_STVAL
 

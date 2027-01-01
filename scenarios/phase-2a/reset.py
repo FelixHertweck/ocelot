@@ -23,6 +23,7 @@ Usage:
 
 import argparse
 import sys
+import time
 
 try:
     import pyiec61850 as iec61850
@@ -104,7 +105,10 @@ def find_breaker_lns(con) -> tuple[str, str, str] | tuple[None, None, None]:
 def read_ctl_model(con, ld: str, ln: str) -> int | None:
     """Read ctlModel from XCBR.Pos (FC=CF) to determine control type."""
     ref = f"{ld}/{ln}.Pos.ctlModel"
-    val, err = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_CF)
+    result = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_CF)
+    if not isinstance(result, (list, tuple)):  # bare error code: connection lost
+        return None
+    val, err = result
     if err != iec61850.IED_ERROR_OK or val is None:
         return None
     return iec61850.MmsValue_toUint32(val)
@@ -112,8 +116,13 @@ def read_ctl_model(con, ld: str, ln: str) -> int | None:
 
 def read_stval(con, ld: str, ln: str) -> int | None:
     ref = f"{ld}/{ln}.Pos.stVal"
-    val, err = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_ST)
+    result = iec61850.IedConnection_readObject(con, ref, iec61850.IEC61850_FC_ST)
+    if not isinstance(result, (list, tuple)):  # bare error code: connection lost
+        return None
+    val, err = result
     if err != iec61850.IED_ERROR_OK or val is None:
+        return None
+    if iec61850.MmsValue_getType(val) != iec61850.MMS_BIT_STRING:  # data access error
         return None
     # Dbpos is a 2-bit string, MSB first: 01 = off/open (1), 10 = on/closed (2).
     # MmsValue_getBitStringAsInteger returns the bits reversed, so read them in order.
@@ -121,6 +130,14 @@ def read_stval(con, ld: str, ln: str) -> int | None:
 
 
 # ── Operate ───────────────────────────────────────────────────────────────────
+
+def wait_for_stval(con, ld: str, ln: str, target: int, timeout: float = 5.0) -> int | None:
+    """Read Pos.stVal until it is target (Operate returns before the breaker has moved); last value."""
+    deadline = time.monotonic() + timeout
+    while (value := read_stval(con, ld, ln)) != target and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return value
+
 
 def print_last_appl_error(ctl) -> None:
     """Print the device's LastApplError (error code + AddCause) if one is set."""
@@ -132,9 +149,9 @@ def print_last_appl_error(ctl) -> None:
         return
     print(f"  LastApplError: error={e.error} addCause={e.addCause} "
           f"ctlNum={getattr(e, 'ctlNum', '?')}  "
-          f"(AddCause: see IEC 61850-7-2 — e.g. 3=Select-failed, "
-          f"8=Object-not-selected, 20=Blocked-by-interlocking, "
-          f"22=Blocked-by-synchrocheck, 26=Blocked-by-Mode)")
+          f"(AddCause: see IEC 61850-7-2 — e.g. 1=Not-supported, "
+          f"2=Blocked-by-switching-hierarchy, 3=Select-failed, 8=Blocked-by-Mode, "
+          f"10=Blocked-by-interlocking, 18=Object-not-selected)")
 
 
 def operate_pos(con, ld: str, ln: str, ctl_model: int, ctl_val: bool) -> bool:
@@ -149,6 +166,8 @@ def operate_pos(con, ld: str, ln: str, ctl_model: int, ctl_val: bool) -> bool:
     if ctl is None:
         print(f"  ERROR — could not create control object for {pos_ref}")
         return False
+    # The SIPROTEC rejects the default origin category 0 with addCause=1 (Not-supported).
+    iec61850.ControlObjectClient_setOrigin(ctl, "ocelot-reset", iec61850.CONTROL_ORCAT_REMOTE_CONTROL)
 
     val_str = "true" if ctl_val else "false"
 
@@ -221,10 +240,10 @@ def main() -> None:
         print()
         ok = close_breaker(con, ld, cswi_ln, ctl_model)
         if not ok:
-            print("\n  NOTE — operate command was not accepted; leaving it at that.")
-            return
+            print("\n  FAIL — operate command was not accepted, breaker is not CLOSED.")
+            sys.exit(1)
 
-        after = read_stval(con, ld, xcbr_ln)
+        after = wait_for_stval(con, ld, xcbr_ln, CLOSED_STVAL)
         print(f"  After:  Pos.stVal = {after}  ({DBPOS.get(after, 'unknown')})")
 
         if after == CLOSED_STVAL:

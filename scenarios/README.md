@@ -150,7 +150,7 @@ stdout and stderr are shown in the harness log (`run.log`) but are not captured 
 
 ### Exit code
 
-Non-zero exit logs a warning but does not abort the run. However, a failed reset means subsequent runs start in an undefined state, so scripts must be reliable. Use `set -euo pipefail`.
+Non-zero exit aborts the run and tears the deployment down, because the next run would start in an undefined state. So scripts must be reliable. Use `set -euo pipefail`.
 
 ### Example skeleton
 
