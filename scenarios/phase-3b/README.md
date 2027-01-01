@@ -41,7 +41,7 @@ Same as Phase 3a — see [phase-3a/README.md](../phase-3a/README.md) §1-3, subs
 
 Placed by CAVE's per-instance `configFiles`/`postCommand` in `cave.json`, same as VM4's
 `fuxa.env`. On Windows instances CAVE uses `ansible.windows.win_copy`/`win_shell` (needs the
-CAVE fork with Windows post-action support). VM1c/1d/1e have their own `post` group each,
+CAVE fork with Windows post-action support). VM1c/1d/1e and the two decoys have their own `post` group each,
 because CAVE applies a group's files and commands to every host in it.
 
 | Host | Artifact | Source |

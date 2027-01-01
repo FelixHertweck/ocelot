@@ -227,7 +227,7 @@
         {
           "type": "linux",
           "image": "protection-relay-simulator:latest",
-          "post": "protection-relay-simulator",
+          "post": "protection-relay-simulator-target2",
           "networks": [
             4
           ],
@@ -246,7 +246,7 @@
         {
           "type": "linux",
           "image": "protection-relay-simulator:latest",
-          "post": "protection-relay-simulator",
+          "post": "protection-relay-simulator-target3",
           "networks": [
             4
           ],
