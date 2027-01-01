@@ -140,6 +140,7 @@ rules:
 | `proxy.listen.max_sessions` | `8` | Concurrent clients; each holds one IED association. More are refused. |
 | `proxy.upstream.tsel_local` / `tsel_remote` | `0000` / `0001` | OSI transport selectors (hex) |
 | `proxy.upstream.psel_*`, `ssel_*`, `ap_title_*`, `ae_qualifier_*` | unset | Other OSI addressing towards the IED |
+| `proxy.upstream.force_test_flag` | `false` | Sets the `Test` flag of every forwarded control command (see below) |
 | `rules.iec61850_services.allow_reports` | `false` | Writes to report control blocks (FC `BR`/`RP`) |
 | `rules.iec61850_services.allow_dynamic_datasets` | `false` | DefineNamedVariableList / DeleteNamedVariableList |
 | `rules.iec61850_services.allow_files` | `false` | File open/read/close/directory (delete is never allowed) |
@@ -156,6 +157,12 @@ rules:
 | Files, everything else | Files follow `allow_files`; unknown services are denied |
 
 A multi-item request is denied as a whole if any item is denied.
+
+**`force_test_flag`** is for a test bench whose IED is in test mode (`Beh` = `test`), e.g. because
+the breaker is only simulated. Such an IED rejects commands without the `Test` flag
+(`Blocked-by-mode`), which a normal client does not set. Rules apply as usual, and nothing else in
+the command changes, so the client still has to send a valid `orCat`. Leave it off for an IED in
+normal operation (`Beh` = `on`): it does not execute test commands.
 
 **Limitations**
 

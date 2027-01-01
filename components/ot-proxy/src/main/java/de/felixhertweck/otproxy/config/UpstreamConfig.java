@@ -17,6 +17,9 @@ public class UpstreamConfig {
     private Integer aeQualifierCalled;
     private Integer aeQualifierCalling;
 
+    // IEC 61850 only: see isForceTestFlag().
+    private boolean forceTestFlag;
+
     public String getHost() {
         return host;
     }
@@ -121,5 +124,18 @@ public class UpstreamConfig {
 
     public void setAeQualifierCalling(Integer aeQualifierCalling) {
         this.aeQualifierCalling = aeQualifierCalling;
+    }
+
+    /**
+     * Whether the proxy sets the {@code Test} flag of every control command it forwards; default
+     * {@code false}. Only for a test bench whose IED is in test mode: such an IED rejects commands
+     * without the flag, and an IED in normal operation does not execute commands with it.
+     */
+    public boolean isForceTestFlag() {
+        return forceTestFlag;
+    }
+
+    public void setForceTestFlag(boolean forceTestFlag) {
+        this.forceTestFlag = forceTestFlag;
     }
 }

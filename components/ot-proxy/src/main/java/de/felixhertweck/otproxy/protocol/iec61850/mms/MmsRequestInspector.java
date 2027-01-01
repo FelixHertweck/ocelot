@@ -30,9 +30,10 @@ import org.slf4j.LoggerFactory;
  * Policy enforcement point for MMS requests (ADR "IEC 61850 Proxy as MMS-Level Pass-Through",
  * sections 3 and 4). Allowed requests are forwarded as the proxy decoded and re-encoded them
  * ({@link ConfirmedRequest#encoded()}); denied requests are answered locally with the same invokeID
- * and never reach the IED. Anything not fully understood is dropped or denied (fail-closed). Only
- * requests are inspected: nothing the IED sends back is looked at or changed, so this class is
- * stateless and one instance serves all sessions.
+ * and never reach the IED. Anything not fully understood is dropped or denied (fail-closed). With
+ * {@code force_test_flag} the {@code Test} flag of forwarded control commands is set. Only requests
+ * are inspected: nothing the IED sends back is looked at or changed, so this class is stateless and
+ * one instance serves all sessions.
  */
 public class MmsRequestInspector implements MmsPduInterceptor {
 
@@ -89,6 +90,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
     private final MmsReadPolicy readPolicy;
     private final Iec61850ServicesConfig services;
     private final Map<String, String> ruleKeys;
+    private final boolean forceTestFlag;
 
     /** Creates the inspector with every read allowed and the default (restrictive) services. */
     public MmsRequestInspector(RequestPipeline pipeline) {
@@ -97,6 +99,16 @@ public class MmsRequestInspector implements MmsPduInterceptor {
 
     /** Creates the inspector with read/service policy taken from {@code rules}. */
     public MmsRequestInspector(RequestPipeline pipeline, RulesConfig rules) {
+        this(pipeline, rules, false);
+    }
+
+    /**
+     * Creates the inspector with read/service policy taken from {@code rules}.
+     *
+     * @param forceTestFlag set the {@code Test} flag of every forwarded control command
+     */
+    public MmsRequestInspector(RequestPipeline pipeline, RulesConfig rules, boolean forceTestFlag) {
+        this.forceTestFlag = forceTestFlag;
         this.pipeline = pipeline;
         this.readPolicy = MmsReadPolicy.from(rules);
         this.services =
@@ -170,7 +182,7 @@ public class MmsRequestInspector implements MmsPduInterceptor {
                     GET_VARIABLE_ACCESS_ATTRIBUTES,
                     GET_NAMED_VARIABLE_LIST_ATTRIBUTES ->
                     toUpstream.send(request.encoded());
-            case WRITE -> respond(checkWrite(request), request, true, toUpstream, toDownstream);
+            case WRITE -> inspectWrite(request, toUpstream, toDownstream);
             case READ -> respond(checkRead(request), request, false, toUpstream, toDownstream);
             case DEFINE_NAMED_VARIABLE_LIST ->
                     forwardUnlessDenied(checkDefine(request), request, toUpstream, toDownstream);
@@ -256,6 +268,54 @@ public class MmsRequestInspector implements MmsPduInterceptor {
 
     /** An Oper item that passed pass 1 and still has to pass the write rate limit. */
     private record RateLimited(String key, double value) {}
+
+    private void inspectWrite(
+            ConfirmedRequest request, MmsPduSink toUpstream, MmsPduSink toDownstream)
+            throws IOException {
+        List<Integer> controls = forceTestFlag ? controlItems(request) : List.of();
+        if (controls.isEmpty()) {
+            respond(checkWrite(request), request, true, toUpstream, toDownstream);
+            return;
+        }
+        // Before the rules, so a command without a Test member costs no rate-limit budget.
+        Optional<byte[]> flagged = MmsCodec.withTestFlag(request.encoded(), controls);
+        Verdict verdict =
+                flagged.isPresent()
+                        ? checkWrite(request)
+                        : Verdict.deny(blocked("control command without a Test member"));
+        // respond() forwards only if the verdict is "allowed"; send the flagged PDU then.
+        respond(
+                verdict,
+                request,
+                true,
+                unflagged -> toUpstream.send(flagged.orElseThrow()),
+                toDownstream);
+    }
+
+    /** Indices of the items that address Oper, SBOw or Cancel in FC CO. */
+    private static List<Integer> controlItems(ConfirmedRequest request) {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < request.variables().size(); i++) {
+            Variable variable = request.variables().get(i);
+            if (variable.domainId() != null
+                    && MmsReferenceMapper.fromMms(variable.domainId(), variable.itemId())
+                            .filter(MmsRequestInspector::isControl)
+                            .isPresent()) {
+                out.add(i);
+            }
+        }
+        return out;
+    }
+
+    private static boolean isControl(MmsReference ref) {
+        if (!FC_CO.equalsIgnoreCase(ref.fc()) || ref.path().size() != 2) {
+            return false;
+        }
+        String attribute = ref.path().get(1);
+        return OPER.equalsIgnoreCase(attribute)
+                || SBOW.equalsIgnoreCase(attribute)
+                || CANCEL.equalsIgnoreCase(attribute);
+    }
 
     private Verdict checkWrite(ConfirmedRequest request) {
         List<Variable> vars = request.variables();

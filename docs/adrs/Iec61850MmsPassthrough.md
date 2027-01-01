@@ -47,7 +47,8 @@ Client ──ACSE/MMS──► Proxy ──ACSE/MMS──► IED
   proxy free of per-request state: no invokeID correlation and no response filtering.
 - **Fail-closed parsing.** A request the proxy cannot decode completely is not forwarded. Allowed
   requests are forwarded as the proxy's own re-encoding of what it decoded, so the IED receives
-  exactly what was checked.
+  exactly what was checked. The one exception is opt-in: `proxy.upstream.force_test_flag` sets the
+  `Test` flag of forwarded control commands, for a test bench whose IED is in test mode.
 - Built on public classes of `iec61850bean` 1.9.0: `ServerAcseSap` / `ClientAcseSap` /
   `AcseAssociation` (josistack) for the associations, and the generated BER codec in
   `com.beanit.iec61850bean.internal.mms.asn1` for `MMSpdu`. The codec lives in an `internal`

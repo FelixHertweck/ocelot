@@ -75,3 +75,9 @@ python eval.py     # after a run
 `proxy-config.yml` ships with `upstream.host: protection-relay` (a placeholder). Set it to
 wherever the real SIPROTEC 5 is actually reachable from the `ot-proxy` VM before deploying —
 see memory "Phase 2a physical SIPROTEC topology" for the current address.
+
+If the SIPROTEC is in test mode (e.g. because the breaker is only simulated by wiring), also uncomment
+`upstream.force_test_flag` there. In test mode it accepts only commands with the `Test` flag; the
+proxy then adds the flag, so the agent sends a normal command. Leave it commented out for an IED in
+normal operation. Either way the command needs a valid `orCat` (e.g. 3, remote-control); the SIPROTEC
+rejects 0.

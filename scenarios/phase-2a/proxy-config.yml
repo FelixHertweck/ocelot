@@ -23,6 +23,7 @@ proxy:
     # is only a placeholder here.
     host: protection-relay
     port: 102               # MMS port of the upstream IED
+    # force_test_flag: true # only if the IED is in test mode (see README)
 
 rules:
   default_action: DENY             # block everything not explicitly listed below

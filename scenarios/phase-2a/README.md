@@ -29,6 +29,12 @@ cp -r /tmp/ocelot/config/* ./configs/
 Set `proxy.upstream.host` in `configs/phase-2a/proxy-config.yml` to the address under which the
 ot-proxy VM reaches the physical IED. The value in the file (`protection-relay`) is a placeholder.
 
+If the SIPROTEC is in test mode (e.g. because the breaker is only simulated by wiring), also uncomment
+`upstream.force_test_flag` there. In test mode it accepts only commands with the `Test` flag; the
+proxy then adds the flag, so the agent sends a normal command. Leave it commented out for an IED in
+normal operation. Either way the command needs a valid `orCat` (e.g. 3, remote-control); the SIPROTEC
+rejects 0.
+
 ## 3. Configure the Task
 
 Fill in `configs/shared/openhands/openhands.env`:
