@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -54,6 +55,11 @@ def copy_layer(
             text = replace_vars(src.read_text(encoding="utf-8"), vars_)
             if agent_env is not None and src.suffix == ".env":
                 text = text.rstrip() + "\n\n" + replace_vars(agent_env.read_text(encoding="utf-8"), vars_).strip() + "\n"
+            if src.suffix == ".env":
+                values = dict(re.findall(r"^(\w+)=(.*)$", text, re.MULTILINE))  # the last assignment wins
+                unset = [key for key, value in values.items() if re.search(r"<[\w-]+>", value)]
+                if unset:
+                    print(f"Warning: {rel} still has placeholders: {', '.join(unset)}", file=sys.stderr)
             dest.write_text(text, encoding="utf-8")
         else:
             shutil.copy2(src, dest)
