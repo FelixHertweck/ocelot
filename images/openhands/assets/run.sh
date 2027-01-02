@@ -28,7 +28,9 @@ fi
 if grep -qs 'NEO4J_URI' "$MCP_SERVERS_FILE"; then
   PROFILES+=(--profile neo4j)
 else
-  docker compose rm -sf neo4j  # left over if an earlier config on this VM used it
+  # Left over if an earlier config on this VM used it
+  docker compose rm -sf neo4j
+  docker volume ls -q --filter name=neo4j_data | xargs -r docker volume rm
 fi
 docker compose "${PROFILES[@]}" up -d
 

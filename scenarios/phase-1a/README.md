@@ -15,14 +15,13 @@ Complete **steps 1 and 2** of the [main README](../../README.md) first — OpenS
 
 The upstream Modbus TCP device (e.g. an Aloha Water Treatment simulator or physical OT hardware) must also be reachable at the address configured in `proxy-config.yml`.
 
-## 1. Place the Deployment Config
-
-Clone the ocelot repository into `/tmp`, then copy the `config/` tree into the `configs/` directory of your `cave-infrastructure-docker` checkout:
+## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/FelixHertweck/ocelot.git /tmp/ocelot
-cp -r /tmp/ocelot/config/* ./configs/
+git clone https://github.com/FelixHertweck/ocelot.git
 ```
+
+Paths below are relative to this checkout. `compose.py` copies the scenario files into the CAVE config, so edit them before composing.
 
 ## 2. Configure the Proxy
 
@@ -30,11 +29,7 @@ cp -r /tmp/ocelot/config/* ./configs/
 > upstream Modbus TCP device. The file ships with `modbus-device` as a placeholder — traffic will
 > not reach your device until this is updated.
 
-Edit `configs/phase-1a/proxy-config.yml` and set the upstream Modbus target that the proxy should forward to:
-
-```bash
-nano configs/phase-1a/proxy-config.yml
-```
+Edit `scenarios/phase-1a/proxy-config.yml` and set the upstream Modbus target that the proxy should forward to:
 
 | Field | Description |
 |---|---|
@@ -44,19 +39,11 @@ nano configs/phase-1a/proxy-config.yml
 | `rules.default_action` | Fallback for unmatched requests (`ALLOW` or `DENY`) |
 | `rules.registers` | Per-register allow/deny rules |
 
-Optionally edit `configs/phase-1a/ot-proxy.env` to override the proxy VM's hostname:
-
-```bash
-nano configs/phase-1a/ot-proxy.env
-```
+Optionally edit `scenarios/phase-1a/ot-proxy.env` to override the proxy VM's hostname.
 
 ## 3. Configure the Task
 
-Edit `configs/shared/openhands/openhands.env` and fill in your LLM credentials and the task prompt:
-
-```bash
-nano configs/shared/openhands/openhands.env
-```
+Put your LLM credentials and the task prompt into your own env file, which you pass to `compose.py` with `--agent-env` (all variables: `agents/openhands/openhands.env`):
 
 | Variable | Description |
 |---|---|

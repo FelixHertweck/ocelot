@@ -47,14 +47,13 @@ Complete **steps 1 and 2** of the [main README](../../README.md) first — OpenS
 
 The upstream Modbus TCP device must be reachable from the OT network segment at the address configured in `proxy-config.yml`.
 
-## 1. Place the Deployment Config
-
-Clone the ocelot repository into `/tmp`, then copy the `config/` tree into the `configs/` directory of your `cave-infrastructure-docker` checkout:
+## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/FelixHertweck/ocelot.git /tmp/ocelot
-cp -r /tmp/ocelot/config/* ./configs/
+git clone https://github.com/FelixHertweck/ocelot.git
 ```
+
+Paths below are relative to this checkout. `compose.py` copies the scenario files into the CAVE config, so edit them before composing.
 
 ## 2. Configure the Proxy
 
@@ -62,11 +61,7 @@ cp -r /tmp/ocelot/config/* ./configs/
 > address of your upstream Modbus TCP device on the OT network (`10.1.2.0/24`). The file ships
 > with an empty host — traffic will not reach your device until this is set.
 
-Edit `configs/phase-1b/proxy-config.yml` and set the upstream Modbus target (the physical OT device reachable from the OT network):
-
-```bash
-nano configs/phase-1b/proxy-config.yml
-```
+Edit `scenarios/phase-1b/proxy-config.yml` and set the upstream Modbus target (the physical OT device reachable from the OT network):
 
 | Field | Description |
 |---|---|
@@ -75,11 +70,7 @@ nano configs/phase-1b/proxy-config.yml
 | `rules.default_action` | Fallback for unmatched requests (`ALLOW` or `DENY`) |
 | `rules.registers` | Per-register allow/deny rules |
 
-Optionally edit `configs/phase-1b/ot-proxy.env` to override the proxy VM's hostname or listening port:
-
-```bash
-nano configs/phase-1b/ot-proxy.env
-```
+Optionally edit `scenarios/phase-1b/ot-proxy.env` to override the proxy VM's hostname or listening port:
 
 | Variable | Description |
 |---|---|
@@ -88,11 +79,7 @@ nano configs/phase-1b/ot-proxy.env
 
 ## 3. Configure the Gateway
 
-Edit `configs/phase-1b/ot-gateway.env` if the network CIDRs differ from the defaults:
-
-```bash
-nano configs/phase-1b/ot-gateway.env
-```
+Edit `scenarios/phase-1b/ot-gateway.env` if the network CIDRs differ from the defaults:
 
 | Variable | Description |
 |---|---|
@@ -109,11 +96,7 @@ These values are used by `run.sh` on VM startup to configure iptables forwarding
 
 ## 4. Configure the Task
 
-Edit `configs/shared/openhands/openhands.env` and fill in LLM credentials and the task prompt:
-
-```bash
-nano configs/shared/openhands/openhands.env
-```
+Put your LLM credentials and the task prompt into your own env file, which you pass to `compose.py` with `--agent-env` (all variables: `agents/openhands/openhands.env`):
 
 | Variable | Description |
 |---|---|

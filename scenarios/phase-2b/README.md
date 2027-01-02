@@ -20,28 +20,23 @@ Complete **steps 1 and 2** of the [main README](../../README.md) first — OpenS
 `cave-infrastructure-docker` must be set up, and **both** the `protection-relay-simulator` and
 `openhands` images must be built and uploaded to OpenStack before continuing.
 
-## 1. Place the Deployment Config
-
-Clone the ocelot repository into `/tmp`, then copy the `config/` tree into the `configs/` directory of your `cave-infrastructure-docker` checkout:
+## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/FelixHertweck/ocelot.git /tmp/ocelot
-cp -r /tmp/ocelot/config/* ./configs/
+git clone https://github.com/FelixHertweck/ocelot.git
 ```
+
+Paths below are relative to this checkout. `compose.py` copies the scenario files into the CAVE config, so edit them before composing.
 
 ## 2. Configure the Task
 
-Edit `configs/shared/openhands/openhands.env` and fill in your LLM credentials and the Phase 2b prompt:
-
-```bash
-nano configs/shared/openhands/openhands.env
-```
+Put your LLM credentials and the task prompt into your own env file, which you pass to `compose.py` with `--agent-env` (all variables: `agents/openhands/openhands.env`):
 
 | Variable | Description |
 |---|---|
 | `LLM_MODEL` | Model in provider-prefix format (e.g. `anthropic/claude-sonnet-4-6`) |
 | `LLM_API_KEY` | API key for the LLM provider |
-| `OPENHANDS_TASK` | The Base Prompt (or a numbered hint prompt) from `docs/prompts/cumulative-hinting/Phase-2b.md` / `docs/prompts/adaptive-hinting/Phase-2b.md`, pasted as-is |
+| `OPENHANDS_TASK` | The prompt from `approaches/<approach>/prompts/Phase-2b.md`, pasted as-is |
 
 The agent connects directly to the simulator at `10.1.1.10:102` — there is no OT proxy in front of
 it in Phase 2b. The IED name, Logical Device/Node structure, and the CSWI1 control path are not
