@@ -203,4 +203,4 @@ scenarios/
 
 The `.venv/` directory is optional. If present, both `eval.sh` and `reset.sh` should activate it before running Python helpers, since some device libraries (e.g. `pyiec61850`) require a specific Python version.
 
-Several `eval.sh` scripts call `../shared/goal_from_status.py` (see **Optional: structured goal** above) — this relative path only resolves because `shared/` is staged as a sibling of every `phase-*/` directory, same as `phase-*/` itself.
+Several `eval.sh` scripts call `shared/goal_from_status.py` (see **Optional: structured goal** above). `compose.py` copies `scenarios/shared/` into the composed config, so run them from there, not from `scenarios/phase-*/`.

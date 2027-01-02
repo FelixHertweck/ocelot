@@ -112,7 +112,7 @@ passed through. The proxy checks **requests only**: an allowed request is forwar
 as checked), a denied one is answered by the proxy itself with the same `invokeID` and never reaches the IED.
 Everything the IED sends (answers, reports, `CommandTermination`) is forwarded unchanged, so the
 IED keeps all state and the client sees the real device. A request the proxy cannot decode is dropped,
-and unsupported services are denied. Details: [ADR](../docs/adrs/Iec61850MmsPassthrough.md).
+and unsupported services are denied. Details: [ADR](../../docs/adrs/Iec61850MmsPassthrough.md).
 
 Minimal config (rule keys are data objects, `LD/LN.DO`, without attribute suffix):
 

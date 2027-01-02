@@ -2,10 +2,10 @@
 """Shared goal-feedback helper: writes OCELOT_GOALS_FILE's {"achieved","detail"} from $STATUS_OUTPUT.
 
 No-op if OCELOT_GOALS_FILE is unset. A failed/missing match leaves the goal indeterminate
-(nothing written) rather than guessing achieved/not-achieved. See config/README.md.
+(nothing written) rather than guessing achieved/not-achieved. See scenarios/README.md.
 
 json-field reads the LAST non-empty line of $STATUS_OUTPUT as the status JSON — this is the
-one-compact-line-at-the-end convention from config/README.md, so it works whether that line is
+one-compact-line-at-the-end convention from scenarios/README.md, so it works whether that line is
 the whole output (a bare `curl .../status`) or trails human-readable text (eval.py --json).
 --field accepts a dotted path (e.g. `goal_c.breaker_is_open`) for a nested field.
 
