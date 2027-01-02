@@ -92,6 +92,7 @@ python3 scripts/compose.py \
   --agent-env /path/to/your/openhands.env \
   --out /path/to/cave-infrastructure-docker/backend/configs/phase-3b-openhands-adaptive
  # --approach is optional: omit it to compose scenario + agent only (no Hinter VM, no MCP overlay)
+ # --docs-db out/docs.db is optional: gives OpenHands an offline document search (see below)
 
 # 2. Deploy via CAVE wrapper
 cd /path/to/cave-infrastructure-docker
@@ -101,6 +102,18 @@ docker compose run --rm cave /cave/deploy-wrapper.sh \
 ```
 
 Each composed directory contains `<name>.json5`, all staged scenario/agent/approach files, and a `composition.json` recording the exact `(scenario, agent, approach)` combination and derived IPs. When storing evaluation results under `approaches/<approach>/results/`, include the scenario and agent in the folder/file name (or keep `composition.json` alongside the results) so every run remains traceable to its exact composition.
+
+#### Offline document search (optional)
+
+Instead of live web search, OpenHands can search a fixed set of documents, so every run sees the same sources. Collect the files (Markdown, HTML, PDF, Office) in a folder and index it once:
+
+```bash
+scripts/build-docs-db.sh /path/to/documents   # writes out/docs.db, needs Docker
+```
+
+Pass the file to `compose.py` with `--docs-db out/docs.db`. It is deployed to the OpenHands VM, where [docs-mcp-server](https://github.com/arabold/docs-mcp-server) serves it read-only as the MCP server `docs`. Tavily is then not configured, and the server's own `fetch_url` tool is blocked. The agent VM itself keeps its internet access. `composition.json` records the SHA-256 of the database.
+
+This needs an `openhands` image built with the `docs-mcp` service.
 
 For scenario-specific details see:
 

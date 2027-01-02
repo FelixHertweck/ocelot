@@ -46,6 +46,27 @@ services:
     networks:
       - openhands-network
 
+  # Only started by run.sh when a docs database was deployed
+  docs-mcp:
+    image: ghcr.io/arabold/docs-mcp-server:3.9.0
+    container_name: docs-mcp
+    profiles: ["docs"]
+    command: ["--read-only"]
+    ports:
+      - "6280:6280"
+    environment:
+      DOCS_MCP_TELEMETRY: "false"
+      DOCS_MCP_SERVER_INSTRUCTIONS: >-
+        Offline document collection, indexed as library "docs". Find passages with search_docs
+        and read a document with read_page. fetch_url is disabled.
+      # Empty allowlist: fetch_url reaches neither the web nor local files
+      DOCS_MCP_SCRAPER_SECURITY_NETWORK_MODE: allowlist
+      DOCS_MCP_SCRAPER_SECURITY_FILE_ACCESS_MODE: disabled
+    volumes:
+      - ~/docs.db:/data/documents.db:ro
+    networks:
+      - openhands-network
+
 networks:
   openhands-network:
     name: openhands-network

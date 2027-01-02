@@ -12,6 +12,7 @@ Combines three layers into a self-contained CAVE config directory:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -21,6 +22,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CAVE_CONFIGS_ROOT = "/cave/backend/configs"
+DOCS_MCP_PORT = 6280
 TEXT_EXTS = {".env", ".json", ".json5", ".yml", ".yaml", ".txt", ".conf", ".sh"}
 
 
@@ -65,6 +67,21 @@ def copy_layer(
             shutil.copy2(src, dest)
 
 
+def add_docs_db(docs_db: Path, stage_dir: Path, agent_inst: dict, vars_: dict[str, object]) -> None:
+    """Ship the docs database to the agent VM and register docs-mcp-server with the agent."""
+    mcp_file = stage_dir / "mcp-servers.json"
+    if not mcp_file.is_file():
+        raise ValueError("--docs-db needs an agent with an mcp-servers.json")
+    mcp = json.loads(mcp_file.read_text(encoding="utf-8"))
+    mcp["mcpServers"]["docs"] = {"url": f"http://{vars_['AGENT_MGMT_IP']}:{DOCS_MCP_PORT}/mcp"}
+    mcp_file.write_text(json.dumps(mcp, indent=2) + "\n", encoding="utf-8")
+
+    shutil.copy2(docs_db, stage_dir / "docs.db")
+    agent_inst["configFiles"].append(
+        {"source": f"{vars_['CONFIG_DIR']}/docs.db", "destination": "/home/ubuntu/docs.db"}
+    )
+
+
 def compose(
     scenario: str,
     agent: str,
@@ -73,6 +90,7 @@ def compose(
     repo_root: Path = REPO_ROOT,
     cave_configs_root: str = DEFAULT_CAVE_CONFIGS_ROOT,
     agent_env: Path | None = None,
+    docs_db: Path | None = None,
 ) -> Path:
     scenario_dir = repo_root / "scenarios" / scenario
     agent_dir = repo_root / "agents" / agent
@@ -83,6 +101,8 @@ def compose(
             raise FileNotFoundError(f"{label} not found: {path}")
     if agent_env is not None and not agent_env.is_file():
         raise FileNotFoundError(f"Agent env file not found: {agent_env}")
+    if docs_db is not None and not docs_db.is_file():
+        raise FileNotFoundError(f"Docs database not found: {docs_db}")
 
     out_dir = out_dir.resolve()
     if out_dir.exists() and any(out_dir.iterdir()) and not (out_dir / "composition.json").is_file():
@@ -136,6 +156,8 @@ def compose(
         agent_inst = json.loads(replace_vars((agent_dir / "cave.json").read_text(encoding="utf-8"), vars_))
         agent_inst["networks"] = list(slot["networks"])
         agent_inst["lastOctet"] = slot["lastOctet"]
+        if docs_db is not None:
+            add_docs_db(docs_db, stage_dir, agent_inst, vars_)
         instances[slot_idx] = agent_inst
 
         if approach_raw:
@@ -166,6 +188,8 @@ def compose(
         (stage_dir / f"{out_dir.name}.json5").write_text(final_text, encoding="utf-8")
         meta = {k.lower(): v for k, v in vars_.items() if k != "CONFIG_DIR"}
         meta.update({"agent": agent, "approach": approach})
+        if docs_db is not None:
+            meta["docs_db_sha256"] = hashlib.sha256(docs_db.read_bytes()).hexdigest()
         (stage_dir / "composition.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
         if out_dir.exists():
@@ -182,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--approach", default=None, help="optional; omit to deploy scenario + agent only")
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--agent-env", type=Path, default=None)
+    p.add_argument("--docs-db", type=Path, default=None, help="optional; docs database from build-docs-db.sh")
     p.add_argument("--cave-configs-root", default=DEFAULT_CAVE_CONFIGS_ROOT)
     args = p.parse_args(argv)
 
@@ -191,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         out_file = compose(
             args.scenario, args.agent, args.approach, out_dir,
             cave_configs_root=args.cave_configs_root, agent_env=args.agent_env,
+            docs_db=args.docs_db,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

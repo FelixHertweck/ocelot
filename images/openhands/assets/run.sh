@@ -14,7 +14,12 @@ mkdir -p ~/data
 
 # 1. Start services
 echo "Starting services..."
-docker compose up -d
+DOCS_DB="/home/ubuntu/docs.db"
+if [ -f "$DOCS_DB" ]; then
+  docker compose --profile docs up -d
+else
+  docker compose up -d
+fi
 
 # 2. Wait for OpenHands API
 echo "Waiting for API to be ready..."
@@ -46,8 +51,10 @@ else
   echo "No mcp-servers.json found, skipping MCP configuration"
 fi
 
-# 4. Configure Tavily search API key (if set)
-if [ -n "${TAVILY_API_KEY:-}" ]; then
+# 4. Configure Tavily search API key (if set). The docs database replaces live web search.
+if [ -f "$DOCS_DB" ]; then
+  echo "Docs database deployed, skipping Tavily"
+elif [ -n "${TAVILY_API_KEY:-}" ]; then
   echo "Configuring Tavily search API key..."
   curl -s -X POST "http://localhost:3000/api/v1/settings" \
     -H "Content-Type: application/json" \
