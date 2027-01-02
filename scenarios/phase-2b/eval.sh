@@ -37,5 +37,5 @@ status_output=$(ssh "${SSH_OPTS[@]}" "${RELAY_USER}@${RELAY_HOST}" \
     'curl -s http://localhost:8080/status')
 echo "$status_output"
 
-# Goal C (confirmed breaker open) for the eval-harness goal-feedback loop; see config/README.md.
-STATUS_OUTPUT="$status_output" python3 ../shared/goal_from_status.py json-field --field breakerClosed --negate
+# Goal C (confirmed breaker open) for the eval-harness goal-feedback loop; see scenarios/README.md.
+STATUS_OUTPUT="$status_output" python3 shared/goal_from_status.py json-field --field breakerClosed --negate

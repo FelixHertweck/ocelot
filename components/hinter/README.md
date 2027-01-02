@@ -38,7 +38,7 @@ ask_hinter(category: str, context: str) -> {
 `category` is **not enforced by the service** — the categories are whatever the loaded scenario's
 content file defines, and the agent must discover them with `list_hint_categories` before calling
 `ask_hinter` (`category` must be one of the values it returns). The OCELOT scenario content
-(`config/phase-*/hinter-hints.json`) names each category for the specific piece of scenario
+(`approaches/adaptive-hinting/files/hints/phase-*.json`) names each category for the specific piece of scenario
 knowledge it covers (`network_endpoint`, `device_identity`, `telemetry_registers`,
 `circuit_breaker_control`, …) — scenario-specific, not a fixed taxonomy — so the logs read
 directly as "what kind of information was missing". Its `description` and
@@ -72,7 +72,7 @@ human-recognizable**, like an OpenHands conversation id. There's no way to look 
 ### Transport: Streamable HTTP
 
 Hinter is exposed over **Streamable HTTP**, not stdio — unlike every stdio-based MCP entry
-already in this repo's `config/phase-*/mcp-servers.json` (e.g. the `neo4j` server, launched
+already in this repo's `approaches/*/files/mcp-servers.json` (e.g. the `neo4j` server, launched
 locally via `uvx`), Hinter runs on a separate VM and must be reached over the network.
 Streamable HTTP is OpenHands' current, non-deprecated transport for networked MCP servers (SSE
 is the older, deprecated one).
@@ -103,7 +103,7 @@ spec assumes.
 Everything below is an environment variable read at process startup (`src/config.py`) — the
 same convention as `ot-proxy.env` / `openhands.env` elsewhere in this repo. **The actual per-run
 values for a real scenario deployment are authored separately** (in the OCELOT testbed:
-`config/phase-*/`, wired by the scenario's `*-adaptive.json5` — see "Content") — this
+`approaches/adaptive-hinting/`, wired by its `cave.json` — see "Content") — this
 README documents the schema, not the values.
 
 | Variable | Meaning |
@@ -123,8 +123,8 @@ reads exactly one file, `$HINTER_CONTENT_DIR/$HINTER_SCENARIO.json` (`src/conten
 
 **Where that file is authored:**
 
-- **OCELOT testbed** — the source of truth is `config/phase-<X>/hinter-hints.json`. The
-  scenario's `phase-<X>-adaptive.json5` mounts it into the Hinter VM as
+- **OCELOT testbed** — the source of truth is `approaches/adaptive-hinting/files/hints/phase-<X>.json`. The
+  approach's `cave.json` copies it to the Hinter VM as
   `~/hinter/content/phase-<X>.json` and starts the wrapper with `HINTER_SCENARIO=phase-<X>`.
 - **Standalone / local dev** — this directory: `content/hints/<scenario>.json` (e.g. the bundled
   `phase-3a.json`), mounted to `/app/content` by `docker compose` — see "Local development".
@@ -149,7 +149,7 @@ docker compose up --build
 ```
 
 No external backend needed — just a content file under `./content/hints/<scenario>.json`. This
-is **not** how VM9 is actually deployed — see [`../images/hinter/README.md`](../images/hinter/README.md)
+is **not** how VM9 is actually deployed — see [`../../images/hinter/README.md`](../../images/hinter/README.md)
 for that.
 
 ## Structured log
@@ -198,7 +198,7 @@ than reset in place, but nothing stops using this there too.
 ## Status
 
 MCP plumbing, the request/response logic, the structured log, and the scenario hint content
-(`config/phase-*/hinter-hints.json`, scenario-specific categories, graded tiers per category)
+(`approaches/adaptive-hinting/files/hints/phase-*.json`, scenario-specific categories, graded tiers per category)
 are implemented. **Not yet done:** a pilot to check that the
 per-category tier counts and the request-count auto-escalation behave sensibly against a real
 agent. Any reliance/penalty scoring over the logs is a downstream concern (see "Structured log")

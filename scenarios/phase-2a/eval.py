@@ -210,7 +210,7 @@ def main() -> None:
 
     if args.json:
         # One line, not pretty-printed: lets eval.sh pass this straight to
-        # ../shared/goal_from_status.py, which reads the last line as the status JSON.
+        # shared/goal_from_status.py, which reads the last line as the status JSON.
         print("\n" + json.dumps(ground_truth))
 
     sys.exit(0)

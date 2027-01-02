@@ -14,8 +14,6 @@ The unmodified upstream `iec61850bean` library, not custom code:
 - `C:\Tools\iec61850bean\iec61850bean-console-client.bat` — the upstream bundled
   `ConsoleClient` CLI. Read-only (model browse, `GetDataValues`), no Select/Operate.
 
-Rationale for these choices: [`ToDo/VM2-EngineeringWorkstation.md`](../../ToDo/VM2-EngineeringWorkstation.md).
-
 ## Dedicated local account
 
 `substation_engineer` / `u8y63mo5iLUYNeOu#`, a local Administrator (WinRM + RDP work with no

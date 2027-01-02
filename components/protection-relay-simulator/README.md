@@ -125,7 +125,7 @@ does not match the physical SIPROTEC 5):
 
 - Circuit breaker control **moved from `XCBR1.Pos` (`ctlModel=1`, direct-with-normal-security) to
   `CSWI1.Pos` (`ctlModel=2`, sbo-with-normal-security, requires Select before Operate)** — matching
-  the real device's control path (not its `ctlModel`, which is 4 on the SIPROTEC) (`config/phase-2a/proxy-config.yml`, `config/phase-2a/reset.py`). `XCBR1.Pos` is
+  the real device's control path (not its `ctlModel`, which is 4 on the SIPROTEC) (`scenarios/phase-2a/proxy-config.yml`, `scenarios/phase-2a/reset.py`). `XCBR1.Pos` is
   now status-only and rejects operate attempts.
 - Simulated protection faults are removed; PTOC never picks up or trips the breaker.
 - The REST `/status` JSON is unchanged.
