@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 # System deps: bash, curl, openvpn (for VPN tunnel), iproute2 (ip route),
 # openssh-client (scenario scripts SSH into CAVE hosts), Docker CLI (for CAVE deploy)
