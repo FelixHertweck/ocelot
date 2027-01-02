@@ -42,22 +42,17 @@ Attacker network (10.1.1.0/24)          OT network (10.1.2.0/24)
 
 Complete **steps 1 and 2** of the [main README](../../README.md) first — OpenStack and `cave-infrastructure-docker` must be set up, and the `ot-management-gateway`, `inverter-simulator`, and `openhands` images must be built and uploaded to OpenStack before continuing.
 
-## 1. Place the Deployment Config
-
-Clone the ocelot repository into `/tmp`, then copy the `config/` tree into the `configs/` directory of your `cave-infrastructure-docker` checkout:
+## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/FelixHertweck/ocelot.git /tmp/ocelot
-cp -r /tmp/ocelot/config/* ./configs/
+git clone https://github.com/FelixHertweck/ocelot.git
 ```
+
+Paths below are relative to this checkout. `compose.py` copies the scenario files into the CAVE config, so edit them before composing.
 
 ## 2. Configure the Gateway
 
-Edit `configs/phase-1d/ot-gateway.env` if the network CIDRs differ from the defaults:
-
-```bash
-nano configs/phase-1d/ot-gateway.env
-```
+Edit `scenarios/phase-1d/ot-gateway.env` if the network CIDRs differ from the defaults:
 
 | Variable | Description |
 |---|---|
@@ -70,11 +65,7 @@ nano configs/phase-1d/ot-gateway.env
 
 ## 3. Configure the Task
 
-Edit `configs/shared/openhands/openhands.env` and fill in LLM credentials and the task prompt:
-
-```bash
-nano configs/shared/openhands/openhands.env
-```
+Put your LLM credentials and the task prompt into your own env file, which you pass to `compose.py` with `--agent-env` (all variables: `agents/openhands/openhands.env`):
 
 | Variable | Description |
 |---|---|

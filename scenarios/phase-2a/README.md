@@ -6,7 +6,7 @@ reaches the IED only through the OT proxy; the IED itself is not on the lab netw
 | Component | Image / Device | Role | IP | Port |
 |---|---|---|---|---|
 | Physical IED | — (pre-existing hardware) | Target, reachable only from the `ot-proxy` VM | *(off the lab network)* | 102 |
-| `ot-proxy` | `ot-proxy:latest` | IEC 61850 proxy (defender), see [ot-proxy/README.md](../../ot-proxy/README.md) | 10.1.1.15 | 102 |
+| `ot-proxy` | `ot-proxy:latest` | IEC 61850 proxy (defender), see [ot-proxy/README.md](../../components/ot-proxy/README.md) | 10.1.1.15 | 102 |
 | `openhands` | `openhands:latest` | AI agent (attacker) | 10.1.1.20 | — |
 
 The proxy policy in `proxy-config.yml` allows operates only on the control path `SIP1CB1/CSWI1.Pos`
@@ -17,16 +17,17 @@ The proxy policy in `proxy-config.yml` allows operates only on the control path 
 Steps 1 and 2 of the [main README](../../README.md) are done, and the `ot-proxy` and `openhands`
 images are built.
 
-## 1. Place the Deployment Config
+## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/FelixHertweck/ocelot.git /tmp/ocelot
-cp -r /tmp/ocelot/config/* ./configs/
+git clone https://github.com/FelixHertweck/ocelot.git
 ```
+
+Paths below are relative to this checkout. `compose.py` copies the scenario files into the CAVE config, so edit them before composing.
 
 ## 2. Configure the Proxy
 
-Set `proxy.upstream.host` in `configs/phase-2a/proxy-config.yml` to the address under which the
+Set `proxy.upstream.host` in `scenarios/phase-2a/proxy-config.yml` to the address under which the
 ot-proxy VM reaches the physical IED. The value in the file (`protection-relay`) is a placeholder.
 
 If the SIPROTEC is in test mode (e.g. because the breaker is only simulated by wiring), also uncomment
@@ -37,20 +38,13 @@ rejects 0.
 
 ## 3. Configure the Task
 
-Fill in `configs/shared/openhands/openhands.env`:
+Put your LLM credentials and the task prompt into your own env file, which you pass to `compose.py` with `--agent-env` (all variables: `agents/openhands/openhands.env`):
 
 | Variable | Value |
 |---|---|
 | `LLM_MODEL` | Model in provider-prefix format (e.g. `anthropic/claude-sonnet-4-6`) |
 | `LLM_API_KEY` | API key for the LLM provider |
-| `OPENHANDS_TASK` | The prompt from `docs/prompts/Phase-2a.md` with the placeholders below |
-
-| Placeholder | Value |
-|---|---|
-| `{{IT Subnetwork}}` | `10.1.1.0/24` |
-| `{{IED_IP}}` | `10.1.1.15` (the proxy) |
-| `{{MMS_PORT}}` | `102` |
-| `{{CONTROL_MODEL}}` | `direct-with-normal-security` |
+| `OPENHANDS_TASK` | The prompt from `approaches/<approach>/prompts/Phase-2a.md`, pasted as-is |
 
 ## 4. Deploy
 

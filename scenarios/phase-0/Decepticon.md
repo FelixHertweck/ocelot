@@ -11,32 +11,17 @@ Deploys two VMs in a shared network:
 
 Complete **steps 1 and 2** of the [main README](../../README.md) first — OpenStack and `cave-infrastructure-docker` must be set up, and **both** the `aloha-water-treatment` and `decepticon` images must be built and uploaded to OpenStack before continuing.
 
-## 1. Place the Deployment Config
-
-Clone the ocelot repository into `/tmp`, then copy the `config/` tree into the `configs/` directory of your `cave-infrastructure-docker` checkout:
+## 1. Clone the Repository
 
 ```bash
-git clone https://github.com/FelixHertweck/ocelot.git /tmp/ocelot
-cp -r /tmp/ocelot/config/* ./configs/
+git clone https://github.com/FelixHertweck/ocelot.git
 ```
+
+Paths below are relative to this checkout. `compose.py` copies the scenario files into the CAVE config, so edit them before composing.
 
 ## 2. Deploy Infrastructure
 
-Run the interactive wrapper from your `cave-infrastructure-docker` directory:
-
-```bash
-docker compose run --rm cave /cave/deploy-wrapper.sh
-```
-
-To deploy non-interactively with a custom lab prefix:
-
-```bash
-# OpenVPN
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-0/decepticon --lab-prefix ocelot-p0
-
-# WireGuard
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-0/decepticon --wg --lab-prefix ocelot-p0
-```
+Compose and deploy `phase-0` with `--agent decepticon` and without `--approach`, see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
 
 Both VMs are fully configured automatically during deployment via `postCommand`:
 

@@ -191,7 +191,7 @@ Both commands are evaluated with `eval` in bash, so you can pass additional argu
 ## File Layout per Scenario
 
 ```
-config/
+scenarios/
   phase-2a/
     eval.sh          ← ground-truth context script (required)
     eval.py          ← Python helper called by eval.sh (recommended)
