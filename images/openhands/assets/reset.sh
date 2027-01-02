@@ -30,7 +30,12 @@ done
 
 echo "Deleted $deleted conversation(s)."
 
-# ── 2. Reset Neo4j (OpenHands keeps running) ──────────────────────────────────
+# ── 2. Reset Neo4j if it is used (OpenHands keeps running) ────────────────────
+if ! grep -qs 'NEO4J_URI' /home/ubuntu/mcp-servers.json; then
+  echo "Neo4j is not used, nothing else to reset."
+  exit 0
+fi
+
 echo ""
 echo "=== Resetting Neo4j ==="
 

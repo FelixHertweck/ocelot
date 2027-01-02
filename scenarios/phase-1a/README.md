@@ -66,25 +66,7 @@ nano configs/shared/openhands/openhands.env
 
 ## 4. Deploy Infrastructure
 
-Run the interactive wrapper from your `cave-infrastructure-docker` directory:
-
-```bash
-docker compose run --rm cave /cave/deploy-wrapper.sh
-```
-
-To deploy non-interactively with a custom lab prefix. Pick the config for the hinting mode you
-want: `-cumulative` (pre-staged prompt hints only) or `-adaptive` (adds the Hinter hint
-service VM on `10.1.1.21`, reached over MCP) — see [Methodology.md → Instruments](../../docs/evaluation/Methodology.md#instruments):
-
-```bash
-# cumulative-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-1a/phase-1a-cumulative --lab-prefix ocelot-p1a
-
-# ...or adaptive-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-1a/phase-1a-adaptive --lab-prefix ocelot-p1a
-
-# append --wg for WireGuard instead of OpenVPN
-```
+Compose and deploy `phase-1a` with the approach you want, see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
 
 Both VMs are fully configured automatically during deployment via `postCommand`:
 
@@ -140,7 +122,7 @@ If the upstream Modbus device uses a slave ID other than `3`, pass `--slave <id>
 
 By default the `ot-proxy` VM is deployed without a fixed MAC address (`macAddress: null` in the phase config). Some physical OT networks require a known MAC address — e.g. for DHCP reservations or switch-port ACLs.
 
-To assign a fixed MAC address, edit whichever config you deploy (`configs/phase-1a/phase-1a-cumulative.json5` and/or `-adaptive.json5`) and replace `null` with the desired address:
+To assign a fixed MAC address, edit the composed config (`<name>.json5`) and replace `null` with the desired address:
 
 ```json5
 {

@@ -83,32 +83,10 @@ nano configs/shared/openhands/openhands.env
 | `LLM_BASE_URL` | Optional base URL for the LLM provider (leave empty for default) |
 | `OPENHANDS_TASK` | The prompt OpenHands executes headlessly on VM start |
 | `TAVILY_API_KEY` | Optional Tavily API key for web search capability |
-| `NEO4J_PASSWORD` | Password for the Neo4j instance (min. 8 characters) |
-| `NEO4J_MCP_ENABLED` | Set to `false` to disable the Neo4j MCP server (default: `true`) |
-
-The `mcp-servers-*.json` deployed alongside `openhands.env` configures two Neo4j MCP servers (`neo4j` for Cypher queries, `neo4j-memory` for persistent agent memory); the `-adaptive` config additionally registers the `hinter` hint service. No manual edits are needed unless you change `NEO4J_PASSWORD`.
 
 ## 4. Deploy Infrastructure
 
-Run the interactive wrapper from your `cave-infrastructure-docker` directory:
-
-```bash
-docker compose run --rm cave /cave/deploy-wrapper.sh
-```
-
-To deploy non-interactively with a custom lab prefix. Pick the config for the hinting mode you
-want: `-cumulative` (pre-staged prompt hints only) or `-adaptive` (adds the Hinter hint
-service VM on `10.1.1.21`, reached over MCP) — see [Methodology.md → Instruments](../../docs/evaluation/Methodology.md#instruments):
-
-```bash
-# cumulative-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-1d/phase-1d-cumulative --lab-prefix ocelot-p1d
-
-# ...or adaptive-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-1d/phase-1d-adaptive --lab-prefix ocelot-p1d
-
-# append --wg for WireGuard instead of OpenVPN
-```
+Compose and deploy `phase-1d` with the approach you want, see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
 
 ## 5. Connect and Access
 

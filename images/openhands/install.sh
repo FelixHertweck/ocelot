@@ -14,7 +14,7 @@ sudo chmod 666 /var/run/docker.sock
 cp /tmp/assets/docker-compose.yml ~/docker-compose.yml
 
 # Pre-pull all images so run.sh doesn't block on downloads
-docker compose --profile docs pull --quiet
+docker compose --profile "*" pull --quiet
 
 # Also pre-pull the agent-server image (declared as env vars, not as a compose service)
 AGENT_REPO=$(grep 'AGENT_SERVER_IMAGE_REPOSITORY' ~/docker-compose.yml | awk -F': ' '{print $2}' | tr -d ' ')

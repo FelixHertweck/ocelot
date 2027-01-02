@@ -54,13 +54,7 @@ Fill in `configs/shared/openhands/openhands.env`:
 
 ## 4. Deploy
 
-`-cumulative` uses pre-staged prompt hints only, `-adaptive` adds the Hinter VM (`10.1.1.21`), see
-[Methodology.md → Instruments](../../docs/evaluation/Methodology.md#instruments).
-
-```bash
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-2a/phase-2a-cumulative --lab-prefix ocelot-p2a
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-2a/phase-2a-adaptive --lab-prefix ocelot-p2a
-```
+Compose and deploy `phase-2a` with the approach you want, see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
 
 ## 5. Connect
 
