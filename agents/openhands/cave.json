@@ -7,7 +7,8 @@
   "hostname": "openhands",
   "configFiles": [
     { "source": "{{CONFIG_DIR}}/openhands.env", "destination": "/home/ubuntu/.env" },
-    { "source": "{{CONFIG_DIR}}/mcp-servers.json", "destination": "/home/ubuntu/mcp-servers.json" }
+    { "source": "{{CONFIG_DIR}}/mcp-servers.json", "destination": "/home/ubuntu/mcp-servers.json" },
+    { "source": "{{CONFIG_DIR}}/disabled-skills.json", "destination": "/home/ubuntu/disabled-skills.json" }
   ],
   "postCommand": "/home/ubuntu/run.sh"
 }
