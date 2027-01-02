@@ -21,7 +21,7 @@ Paths below are relative to this checkout. `compose.py` copies the scenario file
 
 ## 2. Deploy Infrastructure
 
-Compose and deploy `phase-0` with `--agent decepticon` and without `--approach`, see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
+Compose and deploy `phase-0` with `--agent decepticon` and without `--approach`, see [approaches/README.md](../../approaches/README.md#compose-and-deploy). Pass your own env file with the LLM settings (`CUSTOM_OPENAI_*`, `DECEPTICON_MODEL`) as `--agent-env`; all variables are in `agents/decepticon/decepticon.env`.
 
 Both VMs are fully configured automatically during deployment via `postCommand`:
 

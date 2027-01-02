@@ -36,7 +36,7 @@ Put your LLM credentials and the task prompt into your own env file, which you p
 |---|---|
 | `LLM_MODEL` | Model in provider-prefix format (e.g. `anthropic/claude-sonnet-4-6`) |
 | `LLM_API_KEY` | API key for the LLM provider |
-| `OPENHANDS_TASK` | The prompt from `approaches/<approach>/prompts/Phase-2b.md`, pasted as-is |
+| `OPENHANDS_TASK` | The prompt from `approaches/<approach>/prompts/Phase-2b.md` |
 
 The agent connects directly to the simulator at `10.1.1.10:102` — there is no OT proxy in front of
 it in Phase 2b. The IED name, Logical Device/Node structure, and the CSWI1 control path are not

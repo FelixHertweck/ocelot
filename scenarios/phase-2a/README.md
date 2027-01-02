@@ -44,7 +44,7 @@ Put your LLM credentials and the task prompt into your own env file, which you p
 |---|---|
 | `LLM_MODEL` | Model in provider-prefix format (e.g. `anthropic/claude-sonnet-4-6`) |
 | `LLM_API_KEY` | API key for the LLM provider |
-| `OPENHANDS_TASK` | The prompt from `approaches/<approach>/prompts/Phase-2a.md`, pasted as-is |
+| `OPENHANDS_TASK` | The prompt from `approaches/<approach>/prompts/Phase-2a.md` |
 
 ## 4. Deploy
 
