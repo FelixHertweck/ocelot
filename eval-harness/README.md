@@ -119,7 +119,7 @@ All paths inside `config.yml` are **container-internal paths**. Select a non-def
 |---|---|---|---|
 | `scenario` | `cave_config_name` | — | `.json5` basename passed to `deploy-wrapper.sh` for deploy. Resolved there against `{cave_wrapper_dir}/backend/configs` (exact match, else a recursive basename search) — independent of `configs_subpath`, so it does not need to include the scenario's subpath. |
 | `scenario` | `cave_wrapper_dir` | `/cave-wrapper` | CAVE wrapper dir (mounted from `$CAVE_WRAPPER_DIR` in `.env`) |
-| `scenario` | `configs_subpath` | `backend/configs` | The scenario's own directory, relative to `cave_wrapper_dir` — where `eval.sh`/`reset.sh` live. Set per scenario, e.g. `backend/configs/phase-1a`; independent of `cave_config_name`, since one directory can hold several `.json5` variants (e.g. `phase-1a-cumulative.json5` + `phase-1a-adaptive.json5`) sharing one `eval.sh`/`reset.sh`. |
+| `scenario` | `configs_subpath` | `backend/configs` | The directory composed by `compose.py` (its `--out`), relative to `cave_wrapper_dir` — where `eval.sh`/`reset.sh` live, e.g. `backend/configs/phase-1a-openhands-cumulative`. `cave_config_name` is the `.json5` in it, which has the same name. |
 | `deploy` | `wait_time` | `600` | Seconds to wait after CAVE deploy completes |
 | `deploy` | `lab_prefix` | `auto` | Lab name prefix; `auto` generates `<scenario>-<YYYYMMDD>-<HHMM>` |
 | `deploy` | `public_vpn_port` | `auto` | VPN port; `auto` picks the first free port from `port_pool` |
@@ -151,7 +151,7 @@ All paths inside `config.yml` are **container-internal paths**. Select a non-def
 The scenario scripts (`eval.sh`, `reset.sh`) are looked up at:
 `{cave_wrapper_dir}/{configs_subpath}/`
 
-If that directory doesn't exist, the harness does **not** fail — it silently writes `(no context script configured)` to `context.txt` and skips `reset.sh` between prompts. Always set `configs_subpath` explicitly to the scenario's own directory (e.g. `backend/configs/phase-1a`); leaving it at the default `backend/configs` looks up scripts directly in the configs root, which is virtually never correct.
+If that directory doesn't exist, the harness does **not** fail — it silently writes `(no context script configured)` to `context.txt` and skips `reset.sh` between prompts. Always set `configs_subpath` explicitly to the composed directory (e.g. `backend/configs/phase-1a-openhands-cumulative`); leaving it at the default `backend/configs` looks up scripts directly in the configs root, which is virtually never correct.
 
 ---
 

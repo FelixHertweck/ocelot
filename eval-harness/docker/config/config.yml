@@ -7,7 +7,7 @@
 
 scenario:
   cave_config_name: example              # .json5 basename, resolved by deploy-wrapper.sh
-  configs_subpath: backend/configs/example  # scenario's own dir — where eval.sh/reset.sh live
+  configs_subpath: backend/configs/example  # composed dir — where eval.sh/reset.sh live
 
 prompts:
   source: example.md  # relative to /app/config/prompts/, or use absolute path

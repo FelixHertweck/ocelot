@@ -38,4 +38,4 @@ ssh ubuntu@<VM9_IP> ./run.sh
 
 Reusing a VM9 for a new run: either replace the mounted content file and restart, or call
 `POST /reset` on the wrapper to wipe prior sessions' logs first (see
-[`../../components/hinter/README.md#reporting-get-report`](../../components/hinter/README.md#reporting-get-report)).
+[`../../components/hinter/README.md`](../../components/hinter/README.md#reporting-get-report-get-sessions-post-reset)).
