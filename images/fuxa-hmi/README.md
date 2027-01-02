@@ -7,7 +7,7 @@ view; nothing on this host issues control commands.
 ## What this image does
 
 - Installs Docker (same boilerplate as the other Linux images here).
-- Ships `docker-compose.yml` (`frangoteam/fuxa:latest`, port 1881) and a generic
+- Ships `docker-compose.yml` (`frangoteam/fuxa`, pinned version, port 1881) and a generic
   `mysettings.json` (`secureEnabled: true`, a non-default `secretCode`, no secrets).
 - Pre-pulls the FUXA image; `run.sh` starts the container and waits for
   `http://localhost:1881/`.

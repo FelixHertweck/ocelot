@@ -24,6 +24,12 @@ updates:
     schedule:
       interval: "weekly"
 
+  # Docker Compose: fuxa-hmi
+  - package-ecosystem: "docker-compose"
+    directory: "/images/fuxa-hmi/assets"
+    schedule:
+      interval: "weekly"
+
   # Maven: inverter-simulator
   - package-ecosystem: "maven"
     directory: "/components/inverter-simulator"
