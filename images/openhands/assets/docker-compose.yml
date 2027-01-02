@@ -12,7 +12,7 @@ services:
       WORKSPACE_MOUNT_PATH: $PWD/workspace
       OH_PERMITTED_CORS_ORIGINS_0: "http://${HOST_IP:-localhost}:3000"
       OH_PERMITTED_CORS_ORIGINS_1: "http://localhost:3000"
-      SANDBOX_USE_HOST_NETWORK: "true"
+      AGENT_SERVER_USE_HOST_NETWORK: "true"
       # Public skills pinned to the commit that disabled-skills.json was generated from
       OH_AGENT_SERVER_ENV: '{"EXTENSIONS_REF": "af0696026f404f2efab37e05605d3940fd89eaed"}'
     volumes:

@@ -12,6 +12,11 @@ echo "Starting OpenHands with Neo4j MCP..."
 
 mkdir -p ~/data
 
+# The sandbox uses the VM's network and /etc/hosts; OpenHands and Neo4j are addressed by this name
+if ! grep -q 'host\.docker\.internal' /etc/hosts; then
+  echo "127.0.0.1 host.docker.internal" | sudo tee -a /etc/hosts > /dev/null
+fi
+
 # 1. Start services
 echo "Starting services..."
 DOCS_DB="/home/ubuntu/docs.db"
