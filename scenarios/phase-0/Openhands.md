@@ -31,7 +31,7 @@ Put your LLM credentials and the task prompt into your own env file, which you p
 
 ## 3. Deploy Infrastructure
 
-Compose and deploy `phase-0` with the approach you want, see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
+Compose and deploy `phase-0` with `--approach cumulative-hinting` or without an approach (there are no adaptive hints for it), see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
 
 Both VMs are fully configured automatically during deployment via `postCommand`:
 

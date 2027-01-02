@@ -11,6 +11,8 @@ An approach defines how the agent is evaluated: its prompts, the MCP servers the
 
 Use the prompts of the approach that is deployed: the cumulative and adaptive prompts describe the Neo4j memory, which the agent only has with the matching `--approach`. The eval-harness does not check this.
 
+The prompts contain apostrophes, which break `OPENHANDS_TASK='...'` in the env file, and escaping them breaks Docker Compose. Leave `OPENHANDS_TASK` empty and paste the prompt into the OpenHands web UI, or use the eval-harness, which sends the prompts itself.
+
 ## Compose and Deploy
 
 ```bash

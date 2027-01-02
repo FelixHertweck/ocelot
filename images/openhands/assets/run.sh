@@ -30,7 +30,8 @@ if grep -qs 'NEO4J_URI' "$MCP_SERVERS_FILE"; then
 else
   # Left over if an earlier config on this VM used it
   docker compose rm -sf neo4j
-  docker volume ls -q --filter name=neo4j_data | xargs -r docker volume rm
+  docker volume ls -q --filter name=neo4j_data | xargs -r docker volume rm \
+    || echo "Warning: could not remove the old Neo4j data"
 fi
 docker compose "${PROFILES[@]}" up -d
 
