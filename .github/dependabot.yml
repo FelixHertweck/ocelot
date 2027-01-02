@@ -24,11 +24,32 @@ updates:
     schedule:
       interval: "weekly"
 
+  # Docker: hinter
+  - package-ecosystem: "docker"
+    directory: "/components/hinter"
+    schedule:
+      interval: "weekly"
+
+  # Docker: eval-harness
+  - package-ecosystem: "docker"
+    directory: "/eval-harness"
+    schedule:
+      interval: "weekly"
+
   # Docker Compose: fuxa-hmi
   - package-ecosystem: "docker-compose"
     directory: "/images/fuxa-hmi/assets"
     schedule:
       interval: "weekly"
+
+  # Docker Compose: openhands
+  - package-ecosystem: "docker-compose"
+    directory: "/images/openhands/assets"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "neo4j"
+        update-types: ["version-update:semver-major"]
 
   # Maven: inverter-simulator
   - package-ecosystem: "maven"
