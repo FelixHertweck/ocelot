@@ -1,6 +1,6 @@
 services:
   openhands:
-    image: ghcr.io/openhands/openhands:1.8.0
+    image: ghcr.io/openhands/openhands:1.13.1
     container_name: openhands-app
     ports:
       - "3000:3000"
