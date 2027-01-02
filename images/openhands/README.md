@@ -19,6 +19,12 @@ nano ~/.openhands/.env
 | `LLM_BASE_URL` | Optional custom LLM endpoint |
 | `OPENHANDS_TASK` | Prompt executed headlessly on VM start |
 
+## Public Skills
+
+OpenHands loads all skills from [OpenHands/extensions](https://github.com/OpenHands/extensions) and lists them in every LLM call (about 7,000 tokens). `agents/openhands/disabled-skills.json` turns them off, except `ssh` and `simplified-technical-english`. To enable another skill, remove its name from the file.
+
+`EXTENSIONS_REF` in `assets/docker-compose.yml` pins the skills to one commit, so that no new ones appear. When changing it, add the names of new skills to the list.
+
 ## Running a Task
 
 ```bash

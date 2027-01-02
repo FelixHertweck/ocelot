@@ -73,10 +73,21 @@ echo "Configuring agent settings..."
 curl -s -X POST "http://localhost:3000/api/v1/settings" \
   -H "Content-Type: application/json" \
   -H "Cookie: oh-session=${SESSION_TOKEN}" \
-  -d '{"agent_settings_diff": {"enable_sub_agents": true}, "user_consents_to_analytics": false}' \
+  -d '{"agent_settings_diff": {"enable_sub_agents": false}, "user_consents_to_analytics": false}' \
   || echo "Warning: Agent settings call failed"
 
-# 7. Start automated conversation (only if task is set)
+# 7. Disable public skills from disabled-skills.json (if present)
+DISABLED_SKILLS_FILE="/home/ubuntu/disabled-skills.json"
+if [ -f "$DISABLED_SKILLS_FILE" ]; then
+  echo "Disabling public skills..."
+  curl -s -X POST "http://localhost:3000/api/v1/settings" \
+    -H "Content-Type: application/json" \
+    -H "Cookie: oh-session=${SESSION_TOKEN}" \
+    -d "$(jq '{disabled_skills: .}' "$DISABLED_SKILLS_FILE")" \
+    || echo "Warning: Disabled skills settings call failed"
+fi
+
+# 8. Start automated conversation (only if task is set)
 if [ -n "${OPENHANDS_TASK}" ]; then
   echo "Starting automated conversation..."
   curl -s -X POST "http://localhost:3000/api/v1/app-conversations/stream-start" \
