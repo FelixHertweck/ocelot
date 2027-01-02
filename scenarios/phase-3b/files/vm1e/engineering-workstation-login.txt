@@ -1,4 +1,4 @@
-Reminder to self —
+Reminder to self -
 
 Engineering workstation login (for when DIGSI locks me out again):
 user: substation_engineer
