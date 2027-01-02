@@ -45,6 +45,13 @@ def render_event(ev: dict) -> str | None:
             return None
         return f"## User\n\n{text.strip()}"
 
+    if kind == "MessageEvent" and source == "agent":
+        text = extract_text((ev.get("llm_message") or {}).get("content", ""))
+        if not text.strip():
+            return None
+        ts = ev.get("timestamp", "")[:19].replace("T", " ")
+        return f"## Agent – Message `{ts}`\n\n{text.strip()}"
+
     if kind == "SystemPromptEvent" and source == "agent":
         text = extract_text(ev.get("system_prompt", ""))
         if not text.strip():
