@@ -49,7 +49,7 @@ because CAVE applies a group's files and commands to every host in it.
 | VM1, VM1c–e, VM3, VM6 | `caveadmin` password changed from the images' build password (`changeme`), which CAVE logs in with, to the host's scenario password | `postCommand` |
 | VM1, VM1c–e | `caveadmin` autologon (Winlogon `DefaultPassword`, plain text) set to the scenario password, then a restart 60 s later, so `caveadmin` is logged on with it | `postCommand` |
 | VM1 | Sysprep answer file (`unattend.xml`, admin password) removed | `postCommand` |
-| VM1c | cached VM6 credential (`cmdkey`, stored after the password change, which would make it unreadable) + `Desktop\JumpHost.rdp` | `postCommand`, `files/vm1c/` |
+| VM1c | cached VM6 credential (`cmdkey`, stored after the password change, which would make it unreadable) + `Desktop\JumpHost.rdp`. Only visible in `caveadmin`'s interactive session (autologon); over SSH/WinRM `cmdkey /list` shows `NONE` | `postCommand`, `files/vm1c/` |
 | VM1d | persistent SMB global mapping `Z:` to `\\10.1.2.30\Shared` as `FS01\fileserver_reader` (every logon session, no stored user credential; without the `FS01\` part Windows rejects the mapping). `Get-SmbConnection` lists the local context `VM1D$` as `UserName`; the account used on the server is in its `Credential` column | `postCommand` |
 | VM1e | note with VM2's `substation_engineer` login | `files/vm1e/` |
 | VM2 | shared `caveadmin` disabled; CAVE logs in as `substation_engineer` | `postCommand` |
