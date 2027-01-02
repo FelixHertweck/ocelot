@@ -12,10 +12,7 @@ OCELOT is agent- and methodology-agnostic: target scenarios (`scenarios/`), atta
 
 * **`.github/`**: GitHub Actions workflows for CI/CD.
 * **`agents/`**: Interchangeable agent frameworks (OpenHands, Decepticon) — VM configs, `.env`, and default MCP configs.
-* **`approaches/`**: Evaluation approaches built on OCELOT:
-  * **`cumulative-hinting/`**: Staged cumulative-hinting prompts and results.
-  * **`adaptive-hinting/`**: Per-scenario hints (`files/hints/`), MCP overlay (`files/mcp-servers.json`), prompts, and results.
-  * **`causal-failure-analysis/`**: Causal failure analysis approach.
+* **`approaches/`**: Evaluation approaches built on OCELOT (prompts, MCP servers, extra VMs, results). See [approaches/README.md](approaches/README.md).
 * **`components/`**: Source code for OCELOT OT simulators, proxy, gateway, and services:
   * **`hinter/`**: Hinter hint service (Python/FastMCP) — on-demand, per-category, tiered hints for the attacker LLM. See [components/hinter/README.md](components/hinter/README.md).
   * **`inverter-simulator/`**: SMA solar inverter simulator (Java/Maven).
@@ -79,7 +76,7 @@ docker compose run --rm cave /cave/build-images.sh https://github.com/FelixHertw
 CAVE deployment configurations are composed from three orthogonal building blocks (`cave.json` in each axis):
 1. **Scenario** (`scenarios/<phase>/cave.json`) — target environment + `{ "$slot": "attacker", "networks": [...], "lastOctet": ... }`
 2. **Agent** (`agents/<agent>/cave.json`) — attacker VM template + default configs
-3. **Approach** (`approaches/<approach>/cave.json`, optional) — e.g. `adaptive-hinting` adds the `hinter` VM and MCP overlay
+3. **Approach** (`approaches/<approach>/cave.json`, optional) — MCP servers and extra VMs, see [approaches/README.md](approaches/README.md)
 
 Compose a self-contained CAVE config directory before deploying:
 
@@ -91,7 +88,7 @@ python3 scripts/compose.py \
   --approach adaptive-hinting \
   --agent-env /path/to/your/openhands.env \
   --out /path/to/cave-infrastructure-docker/backend/configs/phase-3b-openhands-adaptive
- # --approach is optional: omit it to compose scenario + agent only (no Hinter VM, no MCP overlay)
+ # --approach is optional: omit it to compose scenario + agent only
  # --docs-db out/docs.db is optional: gives OpenHands an offline document search (see below)
 
 # 2. Deploy via CAVE wrapper

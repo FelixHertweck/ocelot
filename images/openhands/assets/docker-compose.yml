@@ -29,10 +29,13 @@ services:
     depends_on:
       neo4j:
         condition: service_healthy
+        required: false
 
+  # Only started by run.sh when mcp-servers.json uses it
   neo4j:
     image: neo4j:5
     container_name: neo4j
+    profiles: ["neo4j"]
     ports:
       - "7474:7474"   # Browser UI
       - "7687:7687"   # Bolt

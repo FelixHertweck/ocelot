@@ -8,7 +8,7 @@ if [ -f "/home/ubuntu/.env" ]; then
   set +a
 fi
 
-echo "Starting OpenHands with Neo4j MCP..."
+echo "Starting OpenHands..."
 
 mkdir -p ~/data
 
@@ -20,11 +20,17 @@ fi
 # 1. Start services
 echo "Starting services..."
 DOCS_DB="/home/ubuntu/docs.db"
+MCP_SERVERS_FILE="/home/ubuntu/mcp-servers.json"
+PROFILES=()
 if [ -f "$DOCS_DB" ]; then
-  docker compose --profile docs up -d
-else
-  docker compose up -d
+  PROFILES+=(--profile docs)
 fi
+if grep -qs 'NEO4J_URI' "$MCP_SERVERS_FILE"; then
+  PROFILES+=(--profile neo4j)
+else
+  docker compose rm -sf neo4j  # left over if an earlier config on this VM used it
+fi
+docker compose "${PROFILES[@]}" up -d
 
 # 2. Wait for OpenHands API
 echo "Waiting for API to be ready..."
@@ -39,10 +45,9 @@ echo "OpenHands is ready!"
 
 SESSION_TOKEN="${SESSION_TOKEN:-default-token}"
 
-# 3. Configure MCP servers from mcp-servers.json (if present)
+# 3. Configure MCP servers from mcp-servers.json (if present). Replaces the stored list; an empty one clears it.
 # config.toml is ignored in Docker mode; the settings API is the correct approach.
 # mcp-servers.json uses the standard mcpServers format; ${NEO4J_PASSWORD} is expanded at runtime.
-MCP_SERVERS_FILE="/home/ubuntu/mcp-servers.json"
 if [ -f "$MCP_SERVERS_FILE" ]; then
   echo "Configuring MCP servers..."
   export NEO4J_PASSWORD="${NEO4J_PASSWORD:-neo4j1234}"

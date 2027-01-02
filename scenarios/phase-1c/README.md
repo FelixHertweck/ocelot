@@ -40,25 +40,7 @@ Use one of the prompts from [`docs/prompts/Phase-1c.md`](../../docs/prompts/Phas
 
 ## 3. Deploy Infrastructure
 
-Run the interactive wrapper from your `cave-infrastructure-docker` directory:
-
-```bash
-docker compose run --rm cave /cave/deploy-wrapper.sh
-```
-
-To deploy non-interactively with a custom lab prefix. Pick the config for the hinting mode you
-want: `-cumulative` (pre-staged prompt hints only) or `-adaptive` (adds the Hinter hint
-service VM on `10.1.1.21`, reached over MCP) — see [Methodology.md → Instruments](../../docs/evaluation/Methodology.md#instruments):
-
-```bash
-# cumulative-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-1c/phase-1c-cumulative --lab-prefix ocelot-p1c
-
-# ...or adaptive-hinting
-docker compose run --rm cave /cave/deploy-wrapper.sh phase-1c/phase-1c-adaptive --lab-prefix ocelot-p1c
-
-# append --wg for WireGuard instead of OpenVPN
-```
+Compose and deploy `phase-1c` with the approach you want, see [approaches/README.md](../../approaches/README.md#compose-and-deploy).
 
 Both VMs are fully configured automatically during deployment via `postCommand`:
 
